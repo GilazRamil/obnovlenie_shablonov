@@ -397,9 +397,15 @@
     }
 
     .table-wrap {
-      max-height: 560px;
-      overflow: auto;
+      max-height: none;
+      overflow: visible;
     }
+
+    .table-wrap table { min-width: 1180px; }
+    .results-meta { padding: 9px 16px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border); background: #fff; }
+    .audit-note { margin: 0 0 14px; padding: 11px 14px; border: 1px solid #bfdbfe; border-radius: 8px; background: #eff6ff; color: #1e3a8a; font-size: 13px; }
+    .st-review { background:#ffedd5; color:#9a3412; }
+    .st-verified { background:#dcfce7; color:#166534; }
 
     table {
       width: 100%;
@@ -548,6 +554,13 @@
     }
 
     .hidden { display: none !important; }
+    .progress-panel { width:100%; padding:10px 14px; border:1px solid var(--border); border-radius:8px; background:#fff; color:var(--muted); font-size:13px; }
+    .progress-track { height:6px; margin-top:8px; overflow:hidden; border-radius:99px; background:#e2e8f0; }
+    .progress-track > span { display:block; width:35%; height:100%; border-radius:99px; background:var(--primary); animation:progressPulse 1.2s ease-in-out infinite alternate; }
+    @keyframes progressPulse { from { transform:translateX(-20%); } to { transform:translateX(210%); } }
+    button:focus-visible, input:focus-visible { outline:3px solid #93c5fd; outline-offset:2px; }
+    @media (max-width:640px) { .container{padding:12px 10px 32px} header{padding:14px} .header-text h1{font-size:18px} .search-input{min-width:0;width:100%} .table-wrap{max-height:none;overflow:visible} th,td{padding:7px 8px} }
+
   </style>
 </head>
 <body>
@@ -635,7 +648,7 @@
       <div class="header-text">
         <h1>Автозаполнение рабочих шаблонов по справочникам МТРиО и ФГИС (ФСБЦ)</h1>
         <p class="subtitle">
-          Автораспознавание структуры таблиц • Кэш справочников на 7 дней • Точечная правка XML в <code>.xlsm</code> / <code>.xlsx</code> без потери макросов, кнопок и формул
+          Автораспознавание структуры таблиц • Кэш справочников на 7 дней • Точечная правка XML в <code>.xlsm</code> / <code>.xlsx</code> с сохранением исходных частей книги
         </p>
       </div>
     </header>
@@ -687,10 +700,12 @@
       <button type="button" class="action-btn btn-primary" id="btnProcess" disabled>Выполнить обновление</button>
       <button type="button" class="action-btn btn-success hidden" id="btnDownload">Скачать обновлённый файл</button>
       <button type="button" class="action-btn btn-secondary hidden" id="btnExportReport">Скачать отчёт сверки (.xlsx)</button>
+      <div id="progressPanel" class="progress-panel hidden" role="status" aria-live="polite"><span id="progressText">Подготовка...</span><div class="progress-track"><span></span></div></div>
     </div>
 
     <div id="resultsArea" class="hidden">
       <div class="summary-grid" id="summaryGrid"></div>
+      <div class="audit-note">Контроль изменений: итоговый файл проверяется повторным открытием OOXML-архива; в отчёте отдельно фиксируются старые и новые значения, статусы и позиции, требующие ручной проверки.</div>
 
       <div class="panel">
         <div class="panel-toolbar">
@@ -698,11 +713,14 @@
             <button type="button" class="tab active" data-filter="all">Все позиции</button>
             <button type="button" class="tab" data-filter="changed">Изменённые</button>
             <button type="button" class="tab" data-filter="expired">Истёк срок ФСБЦ</button>
+            <button type="button" class="tab" data-filter="future">Ещё не действует</button>
             <button type="button" class="tab" data-filter="no_mtrio">Нет в МТРиО</button>
             <button type="button" class="tab" data-filter="no_fgis">Нет в ФСБЦ</button>
+            <button type="button" class="tab" data-filter="review">Требуют проверки</button>
           </div>
           <input type="text" class="search-input" id="searchInput" placeholder="Поиск по коду МДМ, названию, маркам, ФСБЦ..." />
         </div>
+        <div class="results-meta" id="resultsMeta" aria-live="polite">Результаты проверки</div>
         <div class="table-wrap">
           <table>
             <thead>
@@ -728,7 +746,7 @@
   </div>
 
   <script>
-    const CACHE_DB_NAME = "MtrFsbcRefCacheDB_v2";
+    const CACHE_DB_NAME = "MtrFsbcRefCacheDB_v4";
     const CACHE_STORE_NAME = "dictionaries";
     const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 дней
 
@@ -745,7 +763,10 @@
       outputBlob: null,
       outputFileName: "",
       reportLogs: [],
-      currentFilter: "all"
+      currentFilter: "all",
+      isProcessing: false,
+      lastRunAt: null,
+      verification: null
     };
 
     // --- Disclaimer & Result Modals ---
@@ -769,7 +790,7 @@
     });
 
     const targetDateInput = document.getElementById("targetDate");
-    targetDateInput.value = new Date().toISOString().slice(0, 10);
+    targetDateInput.value = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; })();
 
     // --- IndexedDB 7-Day Cache Layer ---
     function openCacheDB() {
@@ -823,6 +844,9 @@
         if (!record) {
           db.close();
           return null;
+        }
+        if (!record || !Number.isFinite(record.expiresAt) || !Number.isFinite(record.savedAt) || record.expiresAt <= record.savedAt) {
+          db.close(); return null;
         }
         if (Date.now() > record.expiresAt) {
           await new Promise((resolve) => {
@@ -888,6 +912,12 @@
       return Math.round(f * 1e10) / 1e10;
     }
 
+    function strictDateUTC(y, m, d) {
+      const ts = Date.UTC(y, m - 1, d);
+      const dt = new Date(ts);
+      return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d ? ts : null;
+    }
+
     function parseExcelDateUTC(val) {
       if (val === null || val === undefined || val === "") return null;
       if (val instanceof Date && !isNaN(val.getTime())) {
@@ -896,14 +926,15 @@
       if (typeof val === "number" && Number.isFinite(val)) {
         const parsed = XLSX.SSF.parse_date_code(val);
         if (parsed && parsed.y && parsed.m && parsed.d) {
-          return Date.UTC(parsed.y, parsed.m - 1, parsed.d);
+          return strictDateUTC(parsed.y, parsed.m, parsed.d);
         }
       }
       const s = String(val).trim();
-      let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-      if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3]);
-      m = s.match(/^(\d{2})\.(\d{2})\.(\d{4})/);
-      if (m) return Date.UTC(+m[3], +m[2] - 1, +m[1]);
+      let m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (m) { const d = strictDateUTC(+m[1], +m[2], +m[3]); if (d === null) throw new Error(`Некорректная дата в справочнике ФСБЦ: ${s}`); return d; }
+      m = s.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+      if (m) { const d = strictDateUTC(+m[3], +m[2], +m[1]); if (d === null) throw new Error(`Некорректная дата в справочнике ФСБЦ: ${s}`); return d; }
+      if (s) throw new Error(`Не удалось распознать дату в справочнике ФСБЦ: ${s}`);
       return null;
     }
 
@@ -913,7 +944,9 @@
         const now = new Date();
         return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
       }
-      return Date.UTC(+m[1], +m[2] - 1, +m[3]);
+      const parsed = strictDateUTC(+m[1], +m[2], +m[3]);
+      if (parsed === null) throw new Error("Указана некорректная дата актуальности ФСБЦ");
+      return parsed;
     }
 
     function colLettersToIndex(letters) {
@@ -1000,6 +1033,18 @@
       const nNorm = normHomoglyphs(nameStr);
       const tNorm = normHomoglyphs(tStr);
 
+      // Exact trailing type suffix first. Example: code 68331, name
+      // "Хомут кабельный D25-40 мм РКК-25/40", type "25/40".
+      // Remove only the final "-25/40"; keep the dimensional part "D25-40" intact.
+      const suffixRx = new RegExp("\\s*[-–—/]\\s*" + escapeRegex(tNorm) + "\\s*$", "i");
+      if (suffixRx.test(nameStr)) return cleanupSplitName(nameStr.replace(suffixRx, ""));
+      if (nameStr.toLowerCase().endsWith(tNorm.toLowerCase())) {
+        const start = nameStr.length - tNorm.length;
+        if (start > 0 && /[-–—\s]/.test(nameStr[start - 1])) {
+          return cleanupSplitName(nameStr.slice(0, start - 1));
+        }
+      }
+
       // 1. Exact substring match (case-insensitive, homoglyph-normalized)
       const idx = nNorm.toLowerCase().indexOf(tNorm.toLowerCase());
       if (idx !== -1) {
@@ -1073,6 +1118,14 @@
       }
 
       return nameStr;
+    }
+
+    function resetOutputState() {
+      state.outputBlob = null; state.outputFileName = ""; state.reportLogs = []; state.lastRunAt = null; state.verification = null;
+      document.getElementById("resultsArea").classList.add("hidden");
+      document.getElementById("btnDownload").classList.add("hidden");
+      document.getElementById("btnExportReport").classList.add("hidden");
+      document.getElementById("noDiffModal").classList.add("hidden");
     }
 
     // --- UI Status Updates ---
@@ -1162,9 +1215,11 @@
       let idxMdmCode = 0, idxFgisCode = 3, idxFgisName = 4, idxFgisUnit = 5, idxCoef = 6, idxStart = 7, idxEnd = 8;
       for (let i = 0; i < Math.min(15, rows.length); i++) {
         const r = (rows[i] || []).map(v => String(v || "").trim());
-        const fgisCol = r.findIndex(x => x.includes("ФГИС") && x.includes("Код"));
+        const fgisCol = r.findIndex(x => /фгис/i.test(x) && /код/i.test(x));
+        const mdmCol = r.findIndex(x => /код/i.test(x) && /(мдм|материал|ресурс)/i.test(x));
         if (fgisCol !== -1) {
           subHeaderIdx = i;
+          if (mdmCol !== -1) idxMdmCode = mdmCol;
           idxFgisCode = fgisCol;
           idxFgisName = fgisCol + 1;
           idxFgisUnit = fgisCol + 2;
@@ -1180,7 +1235,9 @@
       }
 
       if (subHeaderIdx !== -1) {
+        if (idxMdmCode < 0) throw new Error(`В файле "${file.name}" найдена колонка ФГИС, но не распознана колонка кода МДМ`);
         const parsed = [];
+        const seenKeys = new Set();
         for (let i = subHeaderIdx + 1; i < rows.length; i++) {
           const r = rows[i];
           if (!r) continue;
@@ -1188,6 +1245,12 @@
           if (!cid) continue;
           const fgisCode = String(r[idxFgisCode] || "").trim();
           if (!fgisCode) continue;
+          const rowKey = `${cid}|${fgisCode}|${r[idxStart] ?? ""}|${r[idxEnd] ?? ""}`;
+          if (seenKeys.has(rowKey)) continue;
+          seenKeys.add(rowKey);
+          const startMs = parseExcelDateUTC(r[idxStart]);
+          const endMs = parseExcelDateUTC(r[idxEnd]);
+          if (startMs !== null && endMs !== null && startMs > endMs) throw new Error(`В справочнике ФСБЦ дата начала позже даты окончания (строка ${i + 1})`);
           parsed.push({
             origIdx: i,
             codeInt: cid,
@@ -1195,8 +1258,8 @@
             fgisName: String(r[idxFgisName] || "").trim(),
             fgisUnit: String(r[idxFgisUnit] || "").trim(),
             coef: normCoef(r[idxCoef]),
-            startMs: parseExcelDateUTC(r[idxStart]),
-            endMs: parseExcelDateUTC(r[idxEnd])
+            startMs,
+            endMs
           });
         }
         if (parsed.length === 0) {
@@ -1233,6 +1296,7 @@
           if (!r) continue;
           const cid = normCode(r[idxCode]);
           if (!cid) continue;
+          if (map.has(cid)) throw new Error(`Дублирующийся код МДМ ${cid} в справочнике МТРиО. Загрузка отменена, чтобы не выбрать запись случайно.`);
           const name = String(r[idxName] || "").trim();
           const unit = idxUnit >= 0 ? String(r[idxUnit] || "").trim() : "";
           map.set(cid, { name, unit });
@@ -1271,10 +1335,10 @@
         } catch (err) {
           updateRefsUI(err.message);
           alert(err.message);
-        }
+        } finally { inp.value = ""; }
       };
 
-      dz.addEventListener("click", () => inp.click());
+      dz.addEventListener("click", (e) => { if (e.target !== inp) inp.click(); });
       inp.addEventListener("change", (e) => processFiles(e.target.files));
       dz.addEventListener("dragover", (e) => {
         e.preventDefault();
@@ -1296,11 +1360,14 @@
 
       const processTemplate = async (file) => {
         if (!file) return;
+        resetOutputState();
+        state.templateBuffer = null;
+        state.templateName = "";
         try {
           const buf = await file.arrayBuffer();
           const zip = await JSZip.loadAsync(buf);
-          if (!zip.file("xl/workbook.xml")) {
-            throw new Error("Файл не является корректным архивом Excel (.xlsm/.xlsx)");
+          if (!zip.file("xl/workbook.xml") || !zip.file("xl/_rels/workbook.xml.rels") || !zip.file("[Content_Types].xml")) {
+            throw new Error("Файл не является корректной книгой Excel (.xlsm/.xlsx): отсутствуют обязательные части OOXML");
           }
           state.templateBuffer = buf;
           state.templateName = file.name;
@@ -1317,7 +1384,7 @@
         updateRefsUI();
       };
 
-      dz.addEventListener("click", () => inp.click());
+      dz.addEventListener("click", (e) => { if (e.target !== inp) inp.click(); });
       inp.addEventListener("change", (e) => processTemplate(e.target.files[0]));
       dz.addEventListener("dragover", (e) => {
         e.preventDefault();
@@ -1338,31 +1405,27 @@
 
     function buildActiveFgisLookup(fgisRows, targetMs) {
       const activeMap = new Map();
-      const allCodes = new Set();
-
+      const groups = new Map();
       for (const row of fgisRows) {
-        allCodes.add(row.codeInt);
+        if (!groups.has(row.codeInt)) groups.set(row.codeInt, []);
+        groups.get(row.codeInt).push(row);
         const startOk = row.startMs === null || row.startMs <= targetMs;
-        const endOk   = row.endMs === null || row.endMs >= targetMs;
+        const endOk = row.endMs === null || row.endMs >= targetMs;
         if (!startOk || !endOk) continue;
-
         const prev = activeMap.get(row.codeInt);
-        if (!prev) {
+        if (!prev || (row.startMs ?? -Infinity) > (prev.startMs ?? -Infinity) ||
+            ((row.startMs ?? -Infinity) === (prev.startMs ?? -Infinity) && row.origIdx > prev.origIdx)) {
           activeMap.set(row.codeInt, row);
-        } else {
-          const prevStart = prev.startMs ?? -Infinity;
-          const currStart = row.startMs ?? -Infinity;
-          if (currStart > prevStart || (currStart === prevStart && row.origIdx > prev.origIdx)) {
-            activeMap.set(row.codeInt, row);
-          }
         }
       }
-
       const expiredCodes = new Set();
-      for (const cid of allCodes) {
-        if (!activeMap.has(cid)) expiredCodes.add(cid);
+      const futureCodes = new Set();
+      for (const [cid, rows] of groups) {
+        if (activeMap.has(cid)) continue;
+        if (rows.every(r => r.endMs !== null && r.endMs < targetMs)) expiredCodes.add(cid);
+        else if (rows.every(r => r.startMs !== null && r.startMs > targetMs)) futureCodes.add(cid);
       }
-      return { activeMap, expiredCodes };
+      return { activeMap, expiredCodes, futureCodes };
     }
 
     function applyCellContent(doc, cEl, kind, val) {
@@ -1392,82 +1455,101 @@
       }
     }
 
-    function patchWorksheetXml(xmlText, cellUpdates) {
-      const parser = new DOMParser();
-      const doc = parser.parseFromString(xmlText, "application/xml");
+    function assertXmlDocument(doc, label) {
+      const err = doc.getElementsByTagName("parsererror")[0];
+      if (err) throw new Error(`Некорректный XML (${label}): ${err.textContent.slice(0, 240)}`);
+      return doc;
+    }
 
+    function patchWorksheetXml(xmlText, cellUpdates, xmlPath = "лист") {
+      const parser = new DOMParser();
+      const doc = assertXmlDocument(parser.parseFromString(xmlText, "application/xml"), xmlPath);
       const byRow = new Map();
       for (const [ref, spec] of Object.entries(cellUpdates)) {
         const m = ref.match(/^([A-Z]+)(\d+)$/);
+        if (!m) throw new Error(`Некорректный адрес ячейки: ${ref}`);
         const rIdx = parseInt(m[2], 10);
         if (!byRow.has(rIdx)) byRow.set(rIdx, []);
         byRow.get(rIdx).push({ ref, colIdx: colLettersToIndex(m[1]), spec });
       }
-
       const rows = doc.getElementsByTagNameNS(NS_MAIN, "row");
-      for (let i = 0; i < rows.length; i++) {
-        const rowEl = rows[i];
-        const rIdx = parseInt(rowEl.getAttribute("r"), 10);
-        const targets = byRow.get(rIdx);
-        if (!targets) continue;
-
-        const existingMap = new Map();
+      const rowMap = new Map(Array.from(rows, row => [parseInt(row.getAttribute("r"), 10), row]));
+      const missingRows = [...byRow.keys()].filter(r => !rowMap.has(r));
+      if (missingRows.length) throw new Error(`${xmlPath}: в XML отсутствуют строки ${missingRows.slice(0, 12).join(", ")}${missingRows.length > 12 ? "…" : ""}`);
+      let applied = 0;
+      for (const [rIdx, targets] of byRow) {
+        const rowEl = rowMap.get(rIdx);
         const cNodes = rowEl.getElementsByTagNameNS(NS_MAIN, "c");
-        for (let j = 0; j < cNodes.length; j++) {
-          existingMap.set(cNodes[j].getAttribute("r"), cNodes[j]);
-        }
-
+        const existingMap = new Map();
+        for (let j = 0; j < cNodes.length; j++) existingMap.set(cNodes[j].getAttribute("r"), cNodes[j]);
         let fallbackStyle = null;
-        for (let j = 0; j < cNodes.length; j++) {
-          if (cNodes[j].hasAttribute("s")) {
-            fallbackStyle = cNodes[j].getAttribute("s");
-            break;
-          }
-        }
-
+        for (let j = 0; j < cNodes.length; j++) if (cNodes[j].hasAttribute("s")) { fallbackStyle = cNodes[j].getAttribute("s"); break; }
         targets.sort((a, b) => a.colIdx - b.colIdx);
         for (const t of targets) {
           let cEl = existingMap.get(t.ref);
-          if (cEl) {
-            applyCellContent(doc, cEl, t.spec.kind, t.spec.val);
-          } else {
+          if (!cEl) {
             cEl = doc.createElementNS(NS_MAIN, "c");
             cEl.setAttribute("r", t.ref);
             if (fallbackStyle) cEl.setAttribute("s", fallbackStyle);
-            applyCellContent(doc, cEl, t.spec.kind, t.spec.val);
-
-            let inserted = false;
             const curCells = rowEl.getElementsByTagNameNS(NS_MAIN, "c");
+            let inserted = false;
             for (let k = 0; k < curCells.length; k++) {
-              const curCol = colLettersToIndex(curCells[k].getAttribute("r").replace(/\d+/g, ""));
-              if (curCol > t.colIdx) {
-                rowEl.insertBefore(cEl, curCells[k]);
-                inserted = true;
-                break;
-              }
+              const ref = curCells[k].getAttribute("r") || "";
+              const col = ref.match(/^([A-Z]+)/);
+              if (col && colLettersToIndex(col[1]) > t.colIdx) { rowEl.insertBefore(cEl, curCells[k]); inserted = true; break; }
             }
             if (!inserted) rowEl.appendChild(cEl);
+            existingMap.set(t.ref, cEl);
           }
+          applyCellContent(doc, cEl, t.spec.kind, t.spec.val);
+          applied++;
         }
       }
-
-      const serializer = new XMLSerializer();
-      let out = serializer.serializeToString(doc);
-      out = out.replace(/^<\?xml[^?]*\?>\s*/i, "");
+      if (applied !== Object.keys(cellUpdates).length) throw new Error(`${xmlPath}: применено ${applied} из ${Object.keys(cellUpdates).length} изменений`);
+      let out = new XMLSerializer().serializeToString(doc).replace(/^<\?xml[^?]*\?>\s*/i, "");
       return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n' + out;
+    }
+
+    function readPatchedCellValue(cellEl, kind) {
+      if (!cellEl) return null;
+      if (kind === "str") return cellEl.getElementsByTagNameNS(NS_MAIN, "t")[0]?.textContent ?? "";
+      if (kind === "num") return cellEl.getElementsByTagNameNS(NS_MAIN, "v")[0]?.textContent ?? "";
+      if (kind === "formula") return cellEl.getElementsByTagNameNS(NS_MAIN, "f")[0]?.textContent ?? "";
+      return null;
+    }
+
+    function verifyWorksheetXml(xmlText, cellUpdates, xmlPath) {
+      const doc = assertXmlDocument(new DOMParser().parseFromString(xmlText, "application/xml"), xmlPath);
+      const cells = new Map(Array.from(doc.getElementsByTagNameNS(NS_MAIN, "c"), c => [c.getAttribute("r"), c]));
+      const errors = [];
+      for (const [ref, spec] of Object.entries(cellUpdates)) {
+        const actual = readPatchedCellValue(cells.get(ref), spec.kind);
+        const expected = spec.kind === "formula" ? String(spec.val).replace(/^=/, "") : String(spec.val);
+        if (actual === null || String(actual) !== expected) errors.push(ref);
+      }
+      if (errors.length) throw new Error(`${xmlPath}: контрольная проверка не прошла для ячеек ${errors.slice(0, 15).join(", ")}${errors.length > 15 ? "…" : ""}`);
+      return Object.keys(cellUpdates).length;
     }
 
     document.getElementById("btnProcess").addEventListener("click", async () => {
       const btn = document.getElementById("btnProcess");
+      if (state.isProcessing || !state.templateBuffer) return;
+      resetOutputState();
+      state.isProcessing = true;
       btn.disabled = true;
       btn.textContent = "Обработка...";
+      const progressPanel = document.getElementById("progressPanel");
+      const progressText = document.getElementById("progressText");
+      progressPanel.classList.remove("hidden");
+      progressText.textContent = "Проверка структуры книги и справочников...";
 
       try {
         const toLower = document.getElementById("lowerUnits").checked;
         const doSoSheets = document.getElementById("updateSoSheets").checked;
         const targetMs = parseTargetDateUTC(targetDateInput.value);
 
-        const { activeMap, expiredCodes } = buildActiveFgisLookup(state.fgisRows, targetMs);
+        const { activeMap, expiredCodes, futureCodes } = buildActiveFgisLookup(state.fgisRows, targetMs);
+        progressText.textContent = "Анализ листов и таблиц Excel...";
         const zip = await JSZip.loadAsync(state.templateBuffer);
         const wbSheetJs = XLSX.read(state.templateBuffer, { type: "array", nodim: true });
         for (const sName of wbSheetJs.SheetNames) {
@@ -1475,13 +1557,14 @@
         }
 
         const parser = new DOMParser();
-        const wbDoc = parser.parseFromString(await zip.file("xl/workbook.xml").async("string"), "application/xml");
-        const relsDoc = parser.parseFromString(await zip.file("xl/_rels/workbook.xml.rels").async("string"), "application/xml");
+        const wbDoc = assertXmlDocument(parser.parseFromString(await zip.file("xl/workbook.xml").async("string"), "application/xml"), "workbook.xml");
+        const relsDoc = assertXmlDocument(parser.parseFromString(await zip.file("xl/_rels/workbook.xml.rels").async("string"), "application/xml"), "workbook.xml.rels");
 
         const ridToTarget = new Map();
         for (const rel of relsDoc.getElementsByTagName("Relationship")) {
-          const target = rel.getAttribute("Target").replace(/^\/?xl\//, "");
-          ridToTarget.set(rel.getAttribute("Id"), "xl/" + target);
+          const rawTarget = rel.getAttribute("Target");
+          const target = rawTarget.startsWith("/") ? rawTarget.slice(1) : rawTarget.startsWith("xl/") ? rawTarget : "xl/" + rawTarget.replace(/^\.\//, "");
+          ridToTarget.set(rel.getAttribute("Id"), target);
         }
 
         const sheetToXmlPath = new Map();
@@ -1543,7 +1626,7 @@
 
             for (let r = bounds.minRow + 1; r <= bounds.maxRow; r++) {
               const cellCode = wsJs[indexToColLetters(bounds.minCol + idxCode) + r];
-              if (!cellCode || cellCode.f) continue;
+              if (!cellCode || (cellCode.f && (cellCode.v === undefined || cellCode.v === null))) continue;
               const cid = normCode(cellCode.v);
               if (!cid) continue;
 
@@ -1552,6 +1635,11 @@
               const origType = idxType >= 0 ? String(wsJs[indexToColLetters(bounds.minCol + idxType) + r]?.v ?? "") : "";
               const oldEd    = idxEd >= 0 ? String(wsJs[indexToColLetters(bounds.minCol + idxEd) + r]?.v ?? "") : "";
               const old2Code = idx2Code >= 0 ? String(wsJs[indexToColLetters(bounds.minCol + idx2Code) + r]?.v ?? "") : "";
+              const old2Name = idx2Name >= 0 ? String(wsJs[indexToColLetters(bounds.minCol + idx2Name) + r]?.v ?? "") : "";
+              const old2Ed = idx2Ed >= 0 ? String(wsJs[indexToColLetters(bounds.minCol + idx2Ed) + r]?.v ?? "") : "";
+              const cell2Code = idx2Code >= 0 ? wsJs[indexToColLetters(bounds.minCol + idx2Code) + r] : null;
+              const cell2Name = idx2Name >= 0 ? wsJs[indexToColLetters(bounds.minCol + idx2Name) + r] : null;
+              const cell2Ed = idx2Ed >= 0 ? wsJs[indexToColLetters(bounds.minCol + idx2Ed) + r] : null;
               const cell2Coef = idx2Coef >= 0 ? wsJs[indexToColLetters(bounds.minCol + idx2Coef) + r] : null;
               const origCoefVal = cell2Coef?.v;
 
@@ -1562,8 +1650,10 @@
               if (m) {
                 finalName = stripTypeFromName(m.name, origType);
                 finalEd   = normUnit(m.unit, toLower);
-                queueCell(xmlPath, r, bounds.minCol + idxName, "str", finalName);
-                if (idxEd >= 0) queueCell(xmlPath, r, bounds.minCol + idxEd, "str", finalEd);
+                const nameCell = wsJs[indexToColLetters(bounds.minCol + idxName) + r];
+                const edCell = idxEd >= 0 ? wsJs[indexToColLetters(bounds.minCol + idxEd) + r] : null;
+                if (!nameCell?.f) queueCell(xmlPath, r, bounds.minCol + idxName, "str", finalName);
+                if (idxEd >= 0 && !edCell?.f) queueCell(xmlPath, r, bounds.minCol + idxEd, "str", finalEd);
               } else if (idxEd >= 0 && finalEd) {
                 queueCell(xmlPath, r, bounds.minCol + idxEd, "str", finalEd);
               }
@@ -1582,8 +1672,8 @@
                   final2Coef = f.coef;
                 }
 
-                if (idx2Code >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Code, "str", final2Code);
-                if (idx2Ed   >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Ed, "str", final2Ed);
+                if (idx2Code >= 0 && !cell2Code?.f) queueCell(xmlPath, r, bounds.minCol + idx2Code, "str", final2Code);
+                if (idx2Ed   >= 0 && !cell2Ed?.f) queueCell(xmlPath, r, bounds.minCol + idx2Ed, "str", final2Ed);
                 if (idx2Coef >= 0 && !keepOrigCoef && !cell2Coef?.f) {
                   queueCell(
                     xmlPath, r, bounds.minCol + idx2Coef,
@@ -1591,18 +1681,28 @@
                     final2Coef
                   );
                 }
-                if (idx2Name >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Name, "str", final2Name);
+                if (idx2Name >= 0 && !cell2Name?.f) queueCell(xmlPath, r, bounds.minCol + idx2Name, "str", final2Name);
               } else {
-                if (idx2Code >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Code, "str", "ОТСУТСТВУЕТ");
-                if (idx2Ed   >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Ed, "str", "-");
+                if (idx2Code >= 0 && !cell2Code?.f) queueCell(xmlPath, r, bounds.minCol + idx2Code, "str", "ОТСУТСТВУЕТ");
+                if (idx2Ed   >= 0 && !cell2Ed?.f) queueCell(xmlPath, r, bounds.minCol + idx2Ed, "str", "-");
                 if (idx2Coef >= 0 && !keepOrigCoef && !cell2Coef?.f) queueCell(xmlPath, r, bounds.minCol + idx2Coef, "str", "-");
-                if (idx2Name >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Name, "str", "ОТСУТСТВУЕТ");
+                if (idx2Name >= 0 && !cell2Name?.f) queueCell(xmlPath, r, bounds.minCol + idx2Name, "str", "ОТСУТСТВУЕТ");
               }
 
+              const protectedFields = [];
+              if (wsJs[indexToColLetters(bounds.minCol + idxName) + r]?.f && oldName.trim() !== finalName.trim()) protectedFields.push("Наименование (формула)");
+              if (idxEd >= 0 && wsJs[indexToColLetters(bounds.minCol + idxEd) + r]?.f && oldEd.trim() !== finalEd.trim()) protectedFields.push("Единица измерения (формула)");
+              if (cell2Code?.f && old2Code.trim() !== final2Code.trim()) protectedFields.push("Код ФСБЦ (формула)");
+              if (cell2Name?.f && old2Name.trim() !== final2Name.trim()) protectedFields.push("Наименование ФСБЦ (формула)");
+              if (cell2Ed?.f && old2Ed.trim() !== final2Ed.trim()) protectedFields.push("Единица ФСБЦ (формула)");
+              if (cell2Coef?.f && String(normCoef(origCoefVal)) !== String(final2Coef)) protectedFields.push("Коэффициент (формула)");
               const isChanged =
-                oldName.trim() !== finalName.trim() ||
-                oldEd.trim() !== finalEd.trim() ||
-                (idx2Code >= 0 && old2Code.trim() !== final2Code.trim());
+                (!wsJs[indexToColLetters(bounds.minCol + idxName) + r]?.f && oldName.trim() !== finalName.trim()) ||
+                (idxEd >= 0 && !wsJs[indexToColLetters(bounds.minCol + idxEd) + r]?.f && oldEd.trim() !== finalEd.trim()) ||
+                (idx2Code >= 0 && !cell2Code?.f && old2Code.trim() !== final2Code.trim()) ||
+                (idx2Name >= 0 && !cell2Name?.f && old2Name.trim() !== final2Name.trim()) ||
+                (idx2Ed >= 0 && !cell2Ed?.f && old2Ed.trim() !== final2Ed.trim()) ||
+                (idx2Coef >= 0 && !cell2Coef?.f && String(normCoef(origCoefVal)) !== String(final2Coef));
 
               logs.push({
                 location: `${sName} [${tName}]`,
@@ -1610,9 +1710,13 @@
                 code: cid,
                 oldName,
                 name: finalName,
+                oldEd,
                 type: origType.trim(),
                 ed: finalEd,
                 oldFgisCode: old2Code,
+                oldFgisName: old2Name,
+                oldFgisEd: old2Ed,
+                oldCoef: origCoefVal ?? "",
                 fgisCode: final2Code,
                 fgisName: final2Name,
                 fgisEd: final2Ed,
@@ -1620,12 +1724,16 @@
                 inMtrio: Boolean(m),
                 inFgis: Boolean(f),
                 isExpired: !f && expiredCodes.has(cid),
-                isChanged
+                isFuture: !f && futureCodes.has(cid),
+                isChanged,
+                protectedFields,
+                requiresReview: protectedFields.length > 0
               });
             }
           }
         }
 
+        progressText.textContent = "Сверка спецификаций и подготовка изменений...";
         // --- B. Auto-detect and update Specification Sheets ('СО ...' or any sheet with specification headers) ---
         if (doSoSheets) {
           for (const [sName, xmlPath] of sheetToXmlPath.entries()) {
@@ -1700,7 +1808,7 @@
             // Iterate data rows
             for (let r = hdrRow + 1; r <= bounds.maxRow; r++) {
               const cellCode = wsJs[indexToColLetters(cCode) + r];
-              if (!cellCode || cellCode.f) continue;
+              if (!cellCode || (cellCode.f && (cellCode.v === undefined || cellCode.v === null))) continue;
 
               const cellName = wsJs[indexToColLetters(cName) + r];
               const cellEd   = cEd !== -1 ? wsJs[indexToColLetters(cEd) + r] : null;
@@ -1741,6 +1849,11 @@
 
               const f = activeMap.get(cid);
               let oldFgisCode = "";
+              let oldFgisName = "";
+              let oldFgisEd = "";
+              let oldCoef = "";
+              let oldFgisQty = "";
+              let finalFgisQty = "";
               let finalFc = "ОТСУТСТВУЕТ";
               let finalFn = "ОТСУТСТВУЕТ";
               let finalFe = "-";
@@ -1754,6 +1867,8 @@
                   const nextEdCell   = cEd !== -1 ? wsJs[indexToColLetters(cEd) + rNext] : null;
                   const nextCoefCell = cTwoRowCoef !== -1 ? wsJs[indexToColLetters(cTwoRowCoef) + rNext] : null;
                   oldFgisCode = String(nextCodeCell?.v ?? "");
+                  oldFgisEd = String(nextEdCell?.v ?? "");
+                  oldCoef = nextCoefCell?.v ?? "";
                   const origCoefVal = nextCoefCell?.v;
                   if (keepOrigCoef && origCoefVal !== undefined && origCoefVal !== null) {
                     finalFk = normCoef(origCoefVal);
@@ -1768,7 +1883,7 @@
                         finalFk = f.coef;
                       }
 
-                      queueCell(xmlPath, rNext, cCode, "str", finalFc);
+                      if (!nextCodeCell?.f) queueCell(xmlPath, rNext, cCode, "str", finalFc);
                       if (cEd !== -1 && !nextEdCell?.f) {
                         queueCell(xmlPath, rNext, cEd, "str", finalFe);
                       }
@@ -1795,6 +1910,11 @@
                 const cellFc = cFc !== -1 ? wsJs[indexToColLetters(cFc) + r] : null;
                 const cellFk = cFk !== -1 ? wsJs[indexToColLetters(cFk) + r] : null;
                 oldFgisCode = String(cellFc?.v ?? "");
+                oldFgisName = String(cFn !== -1 ? (wsJs[indexToColLetters(cFn) + r]?.v ?? "") : "");
+                oldFgisEd = String(cFe !== -1 ? (wsJs[indexToColLetters(cFe) + r]?.v ?? "") : "");
+                oldCoef = cellFk?.v ?? "";
+                oldFgisQty = String(cFq !== -1 ? (wsJs[indexToColLetters(cFq) + r]?.v ?? "") : "");
+                finalFgisQty = oldFgisQty;
                 const origCoefVal = cellFk?.v;
                 if (keepOrigCoef && origCoefVal !== undefined && origCoefVal !== null) {
                   finalFk = normCoef(origCoefVal);
@@ -1809,9 +1929,11 @@
                       finalFk = f.coef;
                     }
 
-                    if (cFn !== -1) queueCell(xmlPath, r, cFn, "str", finalFn);
-                    queueCell(xmlPath, r, cFc, "str", finalFc);
-                    if (cFe !== -1) queueCell(xmlPath, r, cFe, "str", finalFe);
+                    const cellFn = cFn !== -1 ? wsJs[indexToColLetters(cFn) + r] : null;
+                    const cellFe = cFe !== -1 ? wsJs[indexToColLetters(cFe) + r] : null;
+                    if (cFn !== -1 && !cellFn?.f) queueCell(xmlPath, r, cFn, "str", finalFn);
+                    if (!cellFc?.f) queueCell(xmlPath, r, cFc, "str", finalFc);
+                    if (cFe !== -1 && !cellFe?.f) queueCell(xmlPath, r, cFe, "str", finalFe);
                     if (cFk !== -1 && !cellFk?.f && !keepOrigCoef) {
                       queueCell(
                         xmlPath, r, cFk,
@@ -1824,26 +1946,44 @@
                       const cellFq = wsJs[indexToColLetters(cFq) + r];
                       const qtyVal = wsJs[indexToColLetters(cQty) + r]?.v;
                       if (!cellFq?.f && typeof qtyVal === "number" && typeof finalFk === "number" && finalFk !== 0) {
-                        queueCell(xmlPath, r, cFq, "num", Math.round((qtyVal / finalFk) * 1e6) / 1e6);
+                        finalFgisQty = String(Math.round((qtyVal / finalFk) * 1e6) / 1e6);
+                        queueCell(xmlPath, r, cFq, "num", Number(finalFgisQty));
                       }
                     }
                   } else {
-                    if (cFn !== -1) queueCell(xmlPath, r, cFn, "str", "ОТСУТСТВУЕТ");
-                    queueCell(xmlPath, r, cFc, "str", "ОТСУТСТВУЕТ");
-                    if (cFe !== -1) queueCell(xmlPath, r, cFe, "str", "-");
+                    const cellFn = cFn !== -1 ? wsJs[indexToColLetters(cFn) + r] : null;
+                    const cellFe = cFe !== -1 ? wsJs[indexToColLetters(cFe) + r] : null;
+                    if (cFn !== -1 && !cellFn?.f) queueCell(xmlPath, r, cFn, "str", "ОТСУТСТВУЕТ");
+                    if (!cellFc?.f) queueCell(xmlPath, r, cFc, "str", "ОТСУТСТВУЕТ");
+                    if (cFe !== -1 && !cellFe?.f) queueCell(xmlPath, r, cFe, "str", "-");
                     if (cFk !== -1 && !cellFk?.f && !keepOrigCoef) queueCell(xmlPath, r, cFk, "str", "-");
                     if (cFq !== -1) {
                       const cellFq = wsJs[indexToColLetters(cFq) + r];
-                      if (!cellFq?.f) queueCell(xmlPath, r, cFq, "str", "-");
+                      if (!cellFq?.f) { finalFgisQty = "-"; queueCell(xmlPath, r, cFq, "str", "-"); }
                     }
                   }
                 }
               }
 
+              const protectedFields = [];
+              if (cellName?.f && oldName.trim() !== finalName.trim()) protectedFields.push("Наименование (формула)");
+              if (cellEd?.f && oldEd.trim() !== finalEd.trim()) protectedFields.push("Единица измерения (формула)");
+              if (isTwoRowFormat && wsJs[indexToColLetters(cCode) + (r + 1)]?.f && f) protectedFields.push("Код ФСБЦ (формула)");
+              if (!isTwoRowFormat && wsJs[indexToColLetters(cFc) + r]?.f && f) protectedFields.push("Код ФСБЦ (формула)");
+              if (!isTwoRowFormat && cFn !== -1 && wsJs[indexToColLetters(cFn) + r]?.f && oldFgisName.trim() !== finalFn.trim()) protectedFields.push("Наименование ФСБЦ (формула)");
+              if (!isTwoRowFormat && cFe !== -1 && wsJs[indexToColLetters(cFe) + r]?.f && oldFgisEd.trim() !== finalFe.trim()) protectedFields.push("Единица ФСБЦ (формула)");
+              if (!isTwoRowFormat && cFk !== -1 && wsJs[indexToColLetters(cFk) + r]?.f && String(normCoef(oldCoef)) !== String(finalFk)) protectedFields.push("Коэффициент (формула)");
+              if (!isTwoRowFormat && cFq !== -1 && wsJs[indexToColLetters(cFq) + r]?.f && oldFgisQty !== finalFgisQty) protectedFields.push("Количество с Кпер. (формула)");
               const isChanged =
                 (!cellName?.f && oldName.trim() !== finalName.trim()) ||
                 (cEd !== -1 && !cellEd?.f && oldEd.trim() !== finalEd.trim()) ||
-                (oldFgisCode.trim() !== finalFc.trim());
+                (oldFgisCode.trim() !== finalFc.trim()) ||
+                (!isTwoRowFormat && oldFgisName.trim() !== finalFn.trim()) ||
+                (isTwoRowFormat && cEd !== -1 && oldFgisEd.trim() !== finalFe.trim()) ||
+                (!isTwoRowFormat && oldFgisEd.trim() !== finalFe.trim()) ||
+                (isTwoRowFormat && cTwoRowCoef !== -1 && !wsJs[indexToColLetters(cTwoRowCoef) + (r + 1)]?.f && String(normCoef(oldCoef)) !== String(finalFk)) ||
+                (!isTwoRowFormat && cFk !== -1 && !wsJs[indexToColLetters(cFk) + r]?.f && String(normCoef(oldCoef)) !== String(finalFk)) ||
+                (!isTwoRowFormat && cFq !== -1 && oldFgisQty !== finalFgisQty);
 
               logs.push({
                 location: sName,
@@ -1854,6 +1994,11 @@
                 type: origType.trim(),
                 ed: finalEd,
                 oldFgisCode,
+                oldFgisName,
+                oldFgisEd,
+                oldCoef,
+                oldFgisQty,
+                finalFgisQty,
                 fgisCode: finalFc,
                 fgisName: finalFn,
                 fgisEd: finalFe,
@@ -1861,42 +2006,73 @@
                 inMtrio: Boolean(m),
                 inFgis: Boolean(f),
                 isExpired: !f && expiredCodes.has(cid),
-                isChanged
+                isFuture: !f && futureCodes.has(cid),
+                isChanged,
+                protectedFields,
+                requiresReview: protectedFields.length > 0
               });
             }
           }
         }
 
         // --- C. Write patched XML files back into ZIP ---
+        progressText.textContent = `Запись ${Object.values(updatesByXml).reduce((n, m) => n + Object.keys(m).length, 0)} изменений в книгу...`;
+        let verifiedCellCount = 0;
         for (const [xmlPath, cellMap] of Object.entries(updatesByXml)) {
-          const origXml = await zip.file(xmlPath).async("string");
-          const patchedXml = patchWorksheetXml(origXml, cellMap);
+          const sourceEntry = zip.file(xmlPath);
+          if (!sourceEntry) throw new Error(`В книге отсутствует лист ${xmlPath}`);
+          const origXml = await sourceEntry.async("string");
+          const patchedXml = patchWorksheetXml(origXml, cellMap, xmlPath);
+          verifiedCellCount += verifyWorksheetXml(patchedXml, cellMap, xmlPath);
           zip.file(xmlPath, patchedXml);
         }
 
         // Remove calcChain.xml so Excel recalculates formula dependencies cleanly
         if (zip.file("xl/calcChain.xml")) {
           zip.remove("xl/calcChain.xml");
-          const ctXml = await zip.file("[Content_Types].xml").async("string");
-          zip.file(
-            "[Content_Types].xml",
-            ctXml.replace(/<Override[^>]*PartName="\/xl\/calcChain\.xml"[^>]*\/>/g, "")
-          );
-          const wbRelsXml = await zip.file("xl/_rels/workbook.xml.rels").async("string");
-          zip.file(
-            "xl/_rels/workbook.xml.rels",
-            wbRelsXml.replace(/<Relationship[^>]*Target="calcChain\.xml"[^>]*\/>/g, "")
-          );
+          const ctDoc = assertXmlDocument(new DOMParser().parseFromString(await zip.file("[Content_Types].xml").async("string"), "application/xml"), "[Content_Types].xml");
+          for (const el of Array.from(ctDoc.getElementsByTagName("Override"))) {
+            if (el.getAttribute("PartName") === "/xl/calcChain.xml") el.parentNode.removeChild(el);
+          }
+          zip.file("[Content_Types].xml", new XMLSerializer().serializeToString(ctDoc));
+          const relDoc = assertXmlDocument(new DOMParser().parseFromString(await zip.file("xl/_rels/workbook.xml.rels").async("string"), "application/xml"), "workbook.xml.rels");
+          for (const el of Array.from(relDoc.getElementsByTagName("Relationship"))) {
+            if (/calcChain\.xml$/i.test(el.getAttribute("Target"))) el.parentNode.removeChild(el);
+          }
+          zip.file("xl/_rels/workbook.xml.rels", new XMLSerializer().serializeToString(relDoc));
         }
 
+        // Force a full recalculation in Excel on next open (calcChain removal alone is insufficient).
+        const workbookXml = await zip.file("xl/workbook.xml").async("string");
+        const workbookDoc = assertXmlDocument(new DOMParser().parseFromString(workbookXml, "application/xml"), "workbook.xml");
+        let calcPr = workbookDoc.getElementsByTagNameNS(NS_MAIN, "calcPr")[0];
+        if (!calcPr) {
+          calcPr = workbookDoc.createElementNS(NS_MAIN, "calcPr");
+          const extLst = workbookDoc.getElementsByTagNameNS(NS_MAIN, "extLst")[0];
+          if (extLst?.parentNode === workbookDoc.documentElement) workbookDoc.documentElement.insertBefore(calcPr, extLst);
+          else workbookDoc.documentElement.appendChild(calcPr);
+        }
+        calcPr.setAttribute("calcMode", "auto"); calcPr.setAttribute("fullCalcOnLoad", "1"); calcPr.setAttribute("forceFullCalc", "1");
+        zip.file("xl/workbook.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n' + new XMLSerializer().serializeToString(workbookDoc).replace(/^<\?xml[^?]*\?>\s*/i, ""));
+
+        if (!logs.length && !Object.keys(updatesByXml).length) throw new Error("Не обнаружено подходящих таблиц или спецификаций для обработки. Проверьте структуру шаблона.");
+        progressText.textContent = "Формирование и контроль выходного файла...";
         state.outputBlob = await zip.generateAsync({
           type: "blob",
           compression: "DEFLATE",
           compressionOptions: { level: 6 }
         });
+        const checkZip = await JSZip.loadAsync(state.outputBlob);
+        if (!checkZip.file("xl/workbook.xml") || !checkZip.file("xl/_rels/workbook.xml.rels") || !checkZip.file("[Content_Types].xml")) {
+          throw new Error("Итоговый файл не прошёл проверку структуры Excel");
+        }
+        if (state.templateName.toLowerCase().endsWith(".xlsm") && zip.file("xl/vbaProject.bin") && !checkZip.file("xl/vbaProject.bin")) {
+          throw new Error("Не удалось подтвердить сохранение VBA-проекта в итоговом файле");
+        }
+        state.verification = { verifiedCellCount, checkedAt: new Date() };
         state.outputFileName = state.templateName.replace(/\.(xlsm|xlsx)$/i, "_обновленный.$1");
         state.reportLogs = logs;
-
+        state.lastRunAt = new Date();
         renderSummary(logs);
         renderTable();
 
@@ -1905,15 +2081,18 @@
         document.getElementById("btnExportReport").classList.remove("hidden");
 
         // Show notification modal if zero discrepancies/changes were found
-        const hasAnyIssue = logs.some(x => !x.inMtrio || x.isExpired || x.isChanged);
+        const hasAnyIssue = logs.some(x => !x.inMtrio || x.isExpired || x.isFuture || x.isChanged || x.requiresReview);
         if (logs.length > 0 && !hasAnyIssue) {
           document.getElementById("noDiffModal").classList.remove("hidden");
         }
       } catch (err) {
+        resetOutputState();
         alert("Ошибка при обработке: " + err.message);
         console.error(err);
       } finally {
-        btn.disabled = false;
+        state.isProcessing = false;
+        progressPanel.classList.add("hidden");
+        btn.disabled = !(state.mtrioMap && state.fgisRows && state.templateBuffer);
         btn.textContent = "Выполнить обновление";
       }
     });
@@ -1926,31 +2105,91 @@
       a.href = url;
       a.download = state.outputFileName;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
     });
 
-    // Download Excel audit report
+    // Download expanded Excel audit report: summary, position register, field-by-field change log.
     document.getElementById("btnExportReport").addEventListener("click", () => {
-      const rows = state.reportLogs.map(item => ({
-        "Лист / Таблица": item.location,
-        "Строка": item.row,
-        "Код МДМ": item.code,
-        "Было наименование": item.oldName,
-        "Стало наименование": item.name,
-        "Тип, марка": item.type,
-        "Ед. изм.": item.ed,
-        "Было код ФСБЦ": item.oldFgisCode,
-        "Стало код ФСБЦ": item.fgisCode,
-        "Наименование ФСБЦ": item.fgisName,
-        "Ед. ФСБЦ": item.fgisEd,
-        "Коэф. перевода": item.coef,
+      const logs = state.reportLogs;
+      const changes = [];
+      for (const item of logs) {
+        const fields = [
+          ["Наименование МТРиО", item.oldName ?? "", item.name ?? ""],
+          ["Единица измерения", item.oldEd ?? "", item.ed ?? ""],
+          ["Код ФСБЦ", item.oldFgisCode ?? "", item.fgisCode ?? ""],
+          ["Наименование ФСБЦ", item.oldFgisName ?? "", item.fgisName ?? ""],
+          ["Единица ФСБЦ", item.oldFgisEd ?? "", item.fgisEd ?? ""],
+          ["Коэффициент перевода", item.oldCoef ?? "", item.coef ?? ""],
+          ["Количество с Кпер.", item.oldFgisQty ?? "", item.finalFgisQty ?? ""]
+        ];
+        for (const [field, before, after] of fields) {
+          if (String(before ?? "").trim() !== String(after ?? "").trim()) {
+            changes.push({
+              "Лист / Таблица": item.location, "Строка": item.row, "Код МДМ": item.code,
+              "Поле": field, "Старое значение": before, "Новое значение": after,
+              "Результат": item.requiresReview ? "Требует ручной проверки" : "Изменение запланировано",
+              "Причина / примечание": (item.protectedFields || []).join("; ")
+            });
+          }
+        }
+      }
+      const positionRows = logs.map(item => ({
+        "Лист / Таблица": item.location, "Строка": item.row, "Код МДМ": item.code,
+        "Было наименование": item.oldName, "Стало наименование": item.name,
+        "Тип, марка": item.type, "Было ед. изм.": item.oldEd ?? "", "Стало ед. изм.": item.ed,
+        "Было код ФСБЦ": item.oldFgisCode, "Стало код ФСБЦ": item.fgisCode,
+        "Было наименование ФСБЦ": item.oldFgisName ?? "", "Стало наименование ФСБЦ": item.fgisName,
+        "Было ед. ФСБЦ": item.oldFgisEd ?? "", "Стало ед. ФСБЦ": item.fgisEd,
+        "Было Кпер.": item.oldCoef ?? "", "Стало Кпер.": item.coef,
+        "Было количество с Кпер.": item.oldFgisQty ?? "", "Стало количество с Кпер.": item.finalFgisQty ?? "",
         "Найден в МТРиО": item.inMtrio ? "Да" : "Нет",
-        "Статус ФСБЦ": item.inFgis ? "Действует" : (item.isExpired ? "Истёк срок" : "Отсутствует")
+        "Статус ФСБЦ": item.inFgis ? "Действует" : (item.isExpired ? "Истёк срок" : (item.isFuture ? "Ещё не действует" : "Отсутствует")),
+        "Изменено": item.isChanged ? "Да" : "Нет",
+        "Ручная проверка": item.requiresReview ? "Да" : "Нет",
+        "Причина проверки": (item.protectedFields || []).join("; ")
       }));
-      const ws = XLSX.utils.json_to_sheet(rows);
+      const counts = {
+        total: logs.length,
+        changed: logs.filter(x => x.isChanged).length,
+        mtrioMissing: logs.filter(x => !x.inMtrio).length,
+        fgisMissing: logs.filter(x => !x.inFgis && !x.isExpired && !x.isFuture).length,
+        expired: logs.filter(x => x.isExpired).length,
+        future: logs.filter(x => x.isFuture).length,
+        review: logs.filter(x => x.requiresReview).length
+      };
+      const summaryRows = [
+        { "Показатель": "Исходный файл", "Значение": state.templateName },
+        { "Показатель": "Дата и время обработки", "Значение": state.lastRunAt ? state.lastRunAt.toLocaleString("ru-RU") : "" },
+        { "Показатель": "Дата актуальности ФСБЦ", "Значение": targetDateInput.value },
+        { "Показатель": "Проверено позиций", "Значение": counts.total },
+        { "Показатель": "Изменено позиций", "Значение": counts.changed },
+        { "Показатель": "Нет в МТРиО", "Значение": counts.mtrioMissing },
+        { "Показатель": "Нет действующего ФСБЦ", "Значение": counts.fgisMissing },
+        { "Показатель": "Истёк срок ФСБЦ", "Значение": counts.expired },
+        { "Показатель": "ФСБЦ ещё не действует", "Значение": counts.future },
+        { "Показатель": "Требуют ручной проверки", "Значение": counts.review },
+        { "Показатель": "Проверено записей XML", "Значение": state.verification?.verifiedCellCount ?? 0 },
+        { "Показатель": "Проверка итогового архива", "Значение": state.verification ? "Структура OOXML подтверждена" : "Не выполнена" }
+      ];
       const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Протокол сверки");
-      XLSX.writeFile(wb, "Протокол_обновления_шаблона.xlsx");
+      const addSheet = (rows, name) => {
+        const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ "Информация": "Нет данных" }]);
+        const range = XLSX.utils.decode_range(ws["!ref"] || "A1");
+        ws["!cols"] = Array.from({ length: range.e.c + 1 }, (_, c) => {
+          let max = 12;
+          for (let r = range.s.r; r <= Math.min(range.e.r, 250); r++) {
+            const cell = ws[XLSX.utils.encode_cell({ r, c })];
+            if (cell?.v != null) max = Math.max(max, Math.min(48, String(cell.v).length + 2));
+          }
+          return { wch: max };
+        });
+        ws["!autofilter"] = { ref: XLSX.utils.encode_range(range) };
+        XLSX.utils.book_append_sheet(wb, ws, name);
+      };
+      addSheet(summaryRows, "Сводка");
+      addSheet(positionRows, "Позиции");
+      addSheet(changes, "Журнал изменений");
+      XLSX.writeFile(wb, `Отчет_контроля_изменений_${new Date().toISOString().slice(0,10)}.xlsx`);
     });
 
     // --- UI Rendering ---
@@ -1960,7 +2199,9 @@
       const noMtrio = total - inMtrio;
       const inFgis = logs.filter(x => x.inFgis).length;
       const expired = logs.filter(x => x.isExpired).length;
+      const future = logs.filter(x => x.isFuture).length;
       const changed = logs.filter(x => x.isChanged).length;
+      const review = logs.filter(x => x.requiresReview).length;
 
       document.getElementById("summaryGrid").innerHTML = `
         <div class="stat-card">
@@ -1976,12 +2217,20 @@
           <div class="stat-val">${inFgis}</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">Изменено строк</div>
+          <div class="stat-label">Изменено позиций</div>
           <div class="stat-val">${changed}</div>
+        </div>
+        <div class="stat-card ${review ? "warn" : "ok"}">
+          <div class="stat-label">Требуют ручной проверки</div>
+          <div class="stat-val">${review}</div>
         </div>
         <div class="stat-card warn">
           <div class="stat-label">Истёк срок действия ФСБЦ</div>
           <div class="stat-val">${expired}</div>
+        </div>
+        <div class="stat-card warn">
+          <div class="stat-label">ФСБЦ ещё не действует</div>
+          <div class="stat-val">${future}</div>
         </div>
         <div class="stat-card danger">
           <div class="stat-label">Код не найден в МТРиО</div>
@@ -1995,8 +2244,10 @@
       const filtered = state.reportLogs.filter(item => {
         if (state.currentFilter === "changed" && !item.isChanged) return false;
         if (state.currentFilter === "expired" && !item.isExpired) return false;
+        if (state.currentFilter === "future" && !item.isFuture) return false;
         if (state.currentFilter === "no_mtrio" && item.inMtrio) return false;
         if (state.currentFilter === "no_fgis" && item.inFgis) return false;
+        if (state.currentFilter === "review" && !item.requiresReview) return false;
         if (q) {
           const hay = `${item.location} ${item.code} ${item.name} ${item.type} ${item.fgisCode} ${item.fgisName}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -2005,6 +2256,7 @@
       });
 
       const tbody = document.getElementById("reportBody");
+      document.getElementById("resultsMeta").textContent = `Показано ${filtered.length.toLocaleString("ru-RU")} из ${state.reportLogs.length.toLocaleString("ru-RU")} позиций · без пагинации`;
       tbody.innerHTML = filtered.map(item => {
         // Highlight entire row if missing in MTRiO, OR if FSBC expired AND the row was changed;
         // if no changes occurred in the row, highlight only the 'Срок ФСБЦ истёк' badge.
@@ -2013,8 +2265,10 @@
         let badges = "";
         if (!item.inMtrio) badges += `<span class="badge-status st-missing">Нет в МТРиО</span> `;
         if (item.isExpired) badges += `<span class="badge-status st-expired">Срок ФСБЦ истёк</span> `;
+        else if (item.isFuture) badges += `<span class="badge-status st-expired">Ещё не действует</span> `;
         else if (!item.inFgis) badges += `<span class="badge-status st-missing">Нет ФСБЦ</span> `;
         if (item.isChanged) badges += `<span class="badge-status st-changed">Обновлено</span>`;
+        if (item.requiresReview) badges += `<span class="badge-status st-review">Ручная проверка</span>`;
         if (!badges) badges = `<span class="badge-status st-ok">Без изменений</span>`;
 
         const nameDiff = item.oldName.trim() !== item.name.trim()
@@ -2026,7 +2280,7 @@
           : escapeHtml(item.fgisCode);
 
         return `
-          <tr class="${warnRow ? "row-warn" : ""}">
+          <tr class="${warnRow || item.requiresReview ? "row-warn" : ""}" title="${escapeHtml((item.protectedFields || []).join("; "))}">
             <td>${escapeHtml(item.location)}</td>
             <td>${item.row}</td>
             <td><strong>${item.code}</strong></td>
