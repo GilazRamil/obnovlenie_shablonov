@@ -439,7 +439,7 @@
 
     .st-ok { background: #dcfce7; color: #166534; }
     .st-changed { background: #dbeafe; color: #1e40af; }
-    .st-expired { background: #fef3c7; color: #92400e; }
+    .st-expired { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; }
     .st-missing { background: #fee2e2; color: #991b1b; }
 
     .old-val {
@@ -449,11 +449,141 @@
       display: block;
     }
 
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 9999;
+    }
+
+    .modal-box {
+      background: #ffffff;
+      border-radius: 14px;
+      max-width: 540px;
+      width: 100%;
+      padding: 26px 28px;
+      box-shadow: 0 20px 45px rgba(15, 23, 42, 0.28);
+      border: 1px solid var(--border);
+    }
+
+    .modal-icon {
+      width: 46px;
+      height: 46px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 22px;
+      font-weight: 700;
+      margin-bottom: 14px;
+    }
+
+    .modal-icon.warn {
+      background: #fef3c7;
+      color: #b45309;
+    }
+
+    .modal-icon.ok {
+      background: #dcfce7;
+      color: #15803d;
+    }
+
+    .modal-box h2 {
+      margin: 0 0 10px;
+      font-size: 19px;
+      color: #0f172a;
+    }
+
+    .modal-box p {
+      margin: 0 0 12px;
+      font-size: 14px;
+      color: #334155;
+      line-height: 1.55;
+    }
+
+    .modal-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 20px;
+      justify-content: flex-end;
+    }
+
+    .modal-actions button {
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-accept {
+      background: var(--primary);
+      color: #fff;
+    }
+    .btn-accept:hover { background: var(--primary-hover); }
+
+    .btn-decline {
+      background: #e2e8f0;
+      color: #1e293b;
+    }
+    .btn-decline:hover { background: #cbd5e1; }
+
+    .closed-screen {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      color: #334155;
+    }
+
     .hidden { display: none !important; }
   </style>
 </head>
 <body>
-  <div class="container">
+  <!-- Стартовое модальное окно предупреждения -->
+  <div class="modal-backdrop" id="disclaimerModal">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="disclaimerTitle">
+      <div class="modal-icon warn">!</div>
+      <h2 id="disclaimerTitle">Внимание! Автоматическая обработка данных</h2>
+      <p>
+        Инструмент обновляет наименования, единицы измерения и коды ФСБЦ на основе загруженных справочников. Из-за расхождений в исходных выгрузках, истечения сроков действия кодов или нестандартной структуры таблиц возможны неточности.
+      </p>
+      <p>
+        Разработчик не несёт ответственности за корректность итоговой сметной и рабочей документации. Обязательно проверьте результат вручную перед передачей в работу.
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn-decline" id="btnDeclineRisk">Нет, я лучше вручную исправлю</button>
+        <button type="button" class="btn-accept" id="btnAcceptRisk">Принимаю риски, сам всё перепроверю</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно при отсутствии расхождений -->
+  <div class="modal-backdrop hidden" id="noDiffModal">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="noDiffTitle">
+      <div class="modal-icon ok">✓</div>
+      <h2 id="noDiffTitle">Расхождений не выявлено</h2>
+      <p>
+        Проверка завершена: все позиции в рабочем шаблоне полностью соответствуют загруженным справочникам МТРиО и ФГИС (ФСБЦ), просроченных кодов и изменений не обнаружено.
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn-accept" id="btnCloseNoDiff">Понятно</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="container" id="appContainer">
     <header>
       <div class="emblem-wrap" title="Автозаполнение шаблонов: МТРиО • ФГИС (ФСБЦ)">
         <svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
@@ -602,6 +732,9 @@
     const CACHE_STORE_NAME = "dictionaries";
     const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 дней
 
+    // Коды МДМ-исключения, для которых коэффициент перевода не изменяется (сохраняется исходный из шаблона)
+    const KEEP_ORIGINAL_COEF_CODES = new Set([34925, 68332]);
+
     const state = {
       mtrioMap: null,      // Map<number, { name: string, unit: string }>
       mtrioMeta: null,     // { fileName, count, expiresAt }
@@ -614,6 +747,26 @@
       reportLogs: [],
       currentFilter: "all"
     };
+
+    // --- Disclaimer & Result Modals ---
+    document.getElementById("btnAcceptRisk").addEventListener("click", () => {
+      document.getElementById("disclaimerModal").classList.add("hidden");
+    });
+
+    document.getElementById("btnDeclineRisk").addEventListener("click", () => {
+      window.close();
+      // Fallback if browser blocks window.close() on user-opened tabs
+      document.body.innerHTML = `
+        <div class="closed-screen">
+          <h2>Работа с приложением завершена</h2>
+          <p>Вы выбрали ручную проверку и исправление шаблонов. Эту вкладку браузера можно закрыть.</p>
+        </div>
+      `;
+    });
+
+    document.getElementById("btnCloseNoDiff").addEventListener("click", () => {
+      document.getElementById("noDiffModal").classList.add("hidden");
+    });
 
     const targetDateInput = document.getElementById("targetDate");
     targetDateInput.value = new Date().toISOString().slice(0, 10);
@@ -852,7 +1005,7 @@
       if (idx !== -1) {
         let start = idx;
         let end = idx + tNorm.length;
-        if (start > 0 && end < nameStr.length && nameStr[start - 1] === "(" && nameStr[end] === ")") {
+        if (start > 0 && end < nameStr.length && nameStr[start - 1] == "(" && nameStr[end] == ")") {
           start -= 1;
           end += 1;
         }
@@ -1394,17 +1547,19 @@
               const cid = normCode(cellCode.v);
               if (!cid) continue;
 
+              const keepOrigCoef = KEEP_ORIGINAL_COEF_CODES.has(cid);
               const oldName  = String(wsJs[indexToColLetters(bounds.minCol + idxName) + r]?.v ?? "");
               const origType = idxType >= 0 ? String(wsJs[indexToColLetters(bounds.minCol + idxType) + r]?.v ?? "") : "";
               const oldEd    = idxEd >= 0 ? String(wsJs[indexToColLetters(bounds.minCol + idxEd) + r]?.v ?? "") : "";
               const old2Code = idx2Code >= 0 ? String(wsJs[indexToColLetters(bounds.minCol + idx2Code) + r]?.v ?? "") : "";
+              const cell2Coef = idx2Coef >= 0 ? wsJs[indexToColLetters(bounds.minCol + idx2Coef) + r] : null;
+              const origCoefVal = cell2Coef?.v;
 
               const m = state.mtrioMap.get(cid);
               let finalName = oldName;
               let finalEd   = oldEd ? normUnit(oldEd, toLower) : "";
 
               if (m) {
-                // Keep 'Тип, марка' intact and strip its duplicate from 'Наименование'
                 finalName = stripTypeFromName(m.name, origType);
                 finalEd   = normUnit(m.unit, toLower);
                 queueCell(xmlPath, r, bounds.minCol + idxName, "str", finalName);
@@ -1417,17 +1572,19 @@
               let final2Code = "ОТСУТСТВУЕТ";
               let final2Name = "ОТСУТСТВУЕТ";
               let final2Ed   = "-";
-              let final2Coef = "-";
+              let final2Coef = keepOrigCoef && origCoefVal !== undefined && origCoefVal !== null ? normCoef(origCoefVal) : "-";
 
               if (f) {
                 final2Code = f.fgisCode;
                 final2Name = f.fgisName;
                 final2Ed   = normUnit(f.fgisUnit, toLower);
-                final2Coef = f.coef;
+                if (!keepOrigCoef) {
+                  final2Coef = f.coef;
+                }
 
                 if (idx2Code >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Code, "str", final2Code);
                 if (idx2Ed   >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Ed, "str", final2Ed);
-                if (idx2Coef >= 0) {
+                if (idx2Coef >= 0 && !keepOrigCoef && !cell2Coef?.f) {
                   queueCell(
                     xmlPath, r, bounds.minCol + idx2Coef,
                     typeof final2Coef === "number" ? "num" : "str",
@@ -1438,7 +1595,7 @@
               } else {
                 if (idx2Code >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Code, "str", "ОТСУТСТВУЕТ");
                 if (idx2Ed   >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Ed, "str", "-");
-                if (idx2Coef >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Coef, "str", "-");
+                if (idx2Coef >= 0 && !keepOrigCoef && !cell2Coef?.f) queueCell(xmlPath, r, bounds.minCol + idx2Coef, "str", "-");
                 if (idx2Name >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Name, "str", "ОТСУТСТВУЕТ");
               }
 
@@ -1559,6 +1716,7 @@
               const cid = normCode(cellCode.v);
               if (!cid) continue;
 
+              const keepOrigCoef = KEEP_ORIGINAL_COEF_CODES.has(cid);
               const cellType = cType !== -1 ? wsJs[indexToColLetters(cType) + r] : null;
               const oldName  = String(cellName?.v ?? "");
               const origType = String(cellType?.v ?? "");
@@ -1570,7 +1728,6 @@
 
               if (m) {
                 if (!cellName?.f) {
-                  // Keep 'Тип, марка' as in original template and strip duplicate mark from 'Наименование'
                   finalName = stripTypeFromName(m.name, origType);
                   queueCell(xmlPath, r, cName, "str", finalName);
                 }
@@ -1597,19 +1754,25 @@
                   const nextEdCell   = cEd !== -1 ? wsJs[indexToColLetters(cEd) + rNext] : null;
                   const nextCoefCell = cTwoRowCoef !== -1 ? wsJs[indexToColLetters(cTwoRowCoef) + rNext] : null;
                   oldFgisCode = String(nextCodeCell?.v ?? "");
+                  const origCoefVal = nextCoefCell?.v;
+                  if (keepOrigCoef && origCoefVal !== undefined && origCoefVal !== null) {
+                    finalFk = normCoef(origCoefVal);
+                  }
 
                   if (!nextCodeCell?.f) {
                     if (f) {
                       finalFc = f.fgisCode;
                       finalFn = f.fgisName;
                       finalFe = normUnit(f.fgisUnit, toLower);
-                      finalFk = f.coef;
+                      if (!keepOrigCoef) {
+                        finalFk = f.coef;
+                      }
 
                       queueCell(xmlPath, rNext, cCode, "str", finalFc);
                       if (cEd !== -1 && !nextEdCell?.f) {
                         queueCell(xmlPath, rNext, cEd, "str", finalFe);
                       }
-                      if (cTwoRowCoef !== -1 && !nextCoefCell?.f) {
+                      if (cTwoRowCoef !== -1 && !nextCoefCell?.f && !keepOrigCoef) {
                         queueCell(
                           xmlPath, rNext, cTwoRowCoef,
                           typeof finalFk === "number" ? "num" : "str",
@@ -1621,7 +1784,7 @@
                       if (cEd !== -1 && !nextEdCell?.f) {
                         queueCell(xmlPath, rNext, cEd, "str", "-");
                       }
-                      if (cTwoRowCoef !== -1 && !nextCoefCell?.f) {
+                      if (cTwoRowCoef !== -1 && !nextCoefCell?.f && !keepOrigCoef) {
                         queueCell(xmlPath, rNext, cTwoRowCoef, "str", "-");
                       }
                     }
@@ -1632,18 +1795,24 @@
                 const cellFc = cFc !== -1 ? wsJs[indexToColLetters(cFc) + r] : null;
                 const cellFk = cFk !== -1 ? wsJs[indexToColLetters(cFk) + r] : null;
                 oldFgisCode = String(cellFc?.v ?? "");
+                const origCoefVal = cellFk?.v;
+                if (keepOrigCoef && origCoefVal !== undefined && origCoefVal !== null) {
+                  finalFk = normCoef(origCoefVal);
+                }
 
                 if (cFc !== -1 && !cellFc?.f) {
                   if (f) {
                     finalFc = f.fgisCode;
                     finalFn = f.fgisName;
                     finalFe = normUnit(f.fgisUnit, toLower);
-                    finalFk = f.coef;
+                    if (!keepOrigCoef) {
+                      finalFk = f.coef;
+                    }
 
                     if (cFn !== -1) queueCell(xmlPath, r, cFn, "str", finalFn);
                     queueCell(xmlPath, r, cFc, "str", finalFc);
                     if (cFe !== -1) queueCell(xmlPath, r, cFe, "str", finalFe);
-                    if (cFk !== -1 && !cellFk?.f) {
+                    if (cFk !== -1 && !cellFk?.f && !keepOrigCoef) {
                       queueCell(
                         xmlPath, r, cFk,
                         typeof finalFk === "number" ? "num" : "str",
@@ -1662,7 +1831,7 @@
                     if (cFn !== -1) queueCell(xmlPath, r, cFn, "str", "ОТСУТСТВУЕТ");
                     queueCell(xmlPath, r, cFc, "str", "ОТСУТСТВУЕТ");
                     if (cFe !== -1) queueCell(xmlPath, r, cFe, "str", "-");
-                    if (cFk !== -1 && !cellFk?.f) queueCell(xmlPath, r, cFk, "str", "-");
+                    if (cFk !== -1 && !cellFk?.f && !keepOrigCoef) queueCell(xmlPath, r, cFk, "str", "-");
                     if (cFq !== -1) {
                       const cellFq = wsJs[indexToColLetters(cFq) + r];
                       if (!cellFq?.f) queueCell(xmlPath, r, cFq, "str", "-");
@@ -1734,6 +1903,12 @@
         document.getElementById("resultsArea").classList.remove("hidden");
         document.getElementById("btnDownload").classList.remove("hidden");
         document.getElementById("btnExportReport").classList.remove("hidden");
+
+        // Show notification modal if zero discrepancies/changes were found
+        const hasAnyIssue = logs.some(x => !x.inMtrio || x.isExpired || x.isChanged);
+        if (logs.length > 0 && !hasAnyIssue) {
+          document.getElementById("noDiffModal").classList.remove("hidden");
+        }
       } catch (err) {
         alert("Ошибка при обработке: " + err.message);
         console.error(err);
@@ -1831,7 +2006,10 @@
 
       const tbody = document.getElementById("reportBody");
       tbody.innerHTML = filtered.map(item => {
-        const warnRow = !item.inMtrio || item.isExpired;
+        // Highlight entire row if missing in MTRiO, OR if FSBC expired AND the row was changed;
+        // if no changes occurred in the row, highlight only the 'Срок ФСБЦ истёк' badge.
+        const warnRow = !item.inMtrio || (item.isExpired && item.isChanged);
+
         let badges = "";
         if (!item.inMtrio) badges += `<span class="badge-status st-missing">Нет в МТРиО</span> `;
         if (item.isExpired) badges += `<span class="badge-status st-expired">Срок ФСБЦ истёк</span> `;
