@@ -1,0 +1,1879 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Автозаполнение рабочих шаблонов по справочникам МТРиО и ФГИС (ФСБЦ)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23162b49' stroke='%23d4af37' stroke-width='4'/%3E%3Crect x='20' y='16' width='22' height='28' rx='3' fill='%23f8fafc'/%3E%3Cpath d='M25 30l4 4 8-9' fill='none' stroke='%2316a34a' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M44 36a10 10 0 0 1-16 7' fill='none' stroke='%2338bdf8' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --border: #dce1e8;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --success: #16a34a;
+      --success-bg: #f0fdf4;
+      --warn: #d97706;
+      --warn-bg: #fffbeb;
+      --danger: #dc2626;
+      --danger-bg: #fef2f2;
+      --pink-row: #ffe4e8;
+      --text: #1e293b;
+      --muted: #64748b;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+
+    .container {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 22px 20px 48px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 20px;
+      background: linear-gradient(135deg, #132540 0%, #1e3a5f 100%);
+      color: #fff;
+      padding: 16px 22px;
+      border-radius: 14px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+    }
+
+    .emblem-wrap {
+      flex-shrink: 0;
+      width: 68px;
+      height: 68px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .emblem-wrap svg {
+      width: 68px;
+      height: 68px;
+      filter: drop-shadow(0 2px 6px rgba(0,0,0,0.35));
+    }
+
+    .header-text h1 {
+      margin: 0;
+      font-size: 21px;
+      font-weight: 700;
+      color: #f8fafc;
+      letter-spacing: 0.2px;
+    }
+
+    .header-text .subtitle {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: #cbd5e1;
+    }
+
+    .header-text code {
+      background: rgba(255,255,255,0.14);
+      color: #fde68a;
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+
+    .settings-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 16px;
+      margin-bottom: 18px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+    }
+
+    .settings-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .settings-bar label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .settings-bar input[type="date"] {
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 13.5px;
+      color: var(--text);
+      background: #fff;
+    }
+
+    .btn-cache-clear {
+      background: #f1f5f9;
+      color: #475569;
+      border: 1px solid #cbd5e1;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .btn-cache-clear:hover:not(:disabled) {
+      background: #fee2e2;
+      color: #991b1b;
+      border-color: #fca5a5;
+    }
+
+    .drop-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    @media (max-width: 920px) {
+      .drop-grid { grid-template-columns: 1fr; }
+    }
+
+    .dropzone {
+      position: relative;
+      background: var(--card);
+      border: 2px dashed #cbd5e1;
+      border-radius: 12px;
+      padding: 20px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: 180px;
+    }
+
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--primary);
+      background: #eff6ff;
+    }
+
+    .dropzone.loaded {
+      border-style: solid;
+      border-color: var(--success);
+      background: var(--success-bg);
+    }
+
+    .dropzone.partial {
+      border-style: solid;
+      border-color: var(--warn);
+      background: var(--warn-bg);
+    }
+
+    .dropzone.error {
+      border-style: solid;
+      border-color: var(--danger);
+      background: var(--danger-bg);
+    }
+
+    .dropzone input[type="file"] {
+      display: none;
+    }
+
+    .dz-badge {
+      display: inline-block;
+      margin: 0 auto 8px;
+      padding: 3px 11px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: #e2e8f0;
+      color: #334155;
+    }
+
+    .dropzone.loaded .dz-badge {
+      background: #dcfce7;
+      color: #166534;
+    }
+
+    .dropzone.partial .dz-badge {
+      background: #fef3c7;
+      color: #92400e;
+    }
+
+    .dz-title {
+      font-size: 15.5px;
+      font-weight: 600;
+      margin-bottom: 5px;
+      color: #0f172a;
+    }
+
+    .dz-hint {
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .ref-list {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      text-align: left;
+    }
+
+    .ref-item {
+      background: rgba(255, 255, 255, 0.85);
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 12.5px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .ref-item.ok { border-color: #86efac; }
+    .ref-item.miss { border-color: #fcd34d; color: #78350f; }
+
+    .cache-pill {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      background: #e0f2fe;
+      color: #0369a1;
+      white-space: nowrap;
+    }
+
+    .dz-status {
+      margin-top: 10px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: #0f172a;
+      word-break: break-word;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+
+    button.action-btn {
+      border: none;
+      border-radius: 8px;
+      padding: 11px 20px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, opacity 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+
+    .btn-success {
+      background: var(--success);
+      color: #fff;
+    }
+    .btn-success:hover:not(:disabled) { background: #15803d; }
+
+    .btn-secondary {
+      background: #e2e8f0;
+      color: #1e293b;
+    }
+    .btn-secondary:hover:not(:disabled) { background: #cbd5e1; }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    .stat-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+
+    .stat-label {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .stat-val {
+      font-size: 22px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+
+    .stat-card.warn .stat-val { color: var(--warn); }
+    .stat-card.danger .stat-val { color: var(--danger); }
+    .stat-card.ok .stat-val { color: var(--success); }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+    }
+
+    .panel-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      background: #f8fafc;
+    }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .tab {
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      background: #e2e8f0;
+      color: #334155;
+      cursor: pointer;
+      border: none;
+    }
+
+    .tab.active {
+      background: var(--primary);
+      color: #fff;
+    }
+
+    .search-input {
+      padding: 7px 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 13px;
+      min-width: 250px;
+    }
+
+    .table-wrap {
+      max-height: 560px;
+      overflow: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    th, td {
+      padding: 8px 10px;
+      border-bottom: 1px solid #e2e8f0;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      position: sticky;
+      top: 0;
+      background: #f1f5f9;
+      font-weight: 600;
+      color: #334155;
+      z-index: 2;
+      white-space: nowrap;
+    }
+
+    tr.row-warn {
+      background: var(--pink-row);
+    }
+
+    .badge-status {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .st-ok { background: #dcfce7; color: #166534; }
+    .st-changed { background: #dbeafe; color: #1e40af; }
+    .st-expired { background: #fef3c7; color: #92400e; }
+    .st-missing { background: #fee2e2; color: #991b1b; }
+
+    .old-val {
+      color: var(--muted);
+      text-decoration: line-through;
+      font-size: 11.5px;
+      display: block;
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="emblem-wrap" title="Автозаполнение шаблонов: МТРиО • ФГИС (ФСБЦ)">
+        <svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="goldRing" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#f3d078"/>
+              <stop offset="50%" stop-color="#c99b3b"/>
+              <stop offset="100%" stop-color="#8c661c"/>
+            </linearGradient>
+            <radialGradient id="navyBg" cx="50%" cy="45%" r="55%">
+              <stop offset="0%" stop-color="#223c63"/>
+              <stop offset="100%" stop-color="#0f1d33"/>
+            </radialGradient>
+          </defs>
+          <g fill="url(#goldRing)">
+            <rect x="55" y="2" width="10" height="8" rx="1.5"/>
+            <rect x="55" y="110" width="10" height="8" rx="1.5"/>
+            <rect x="2" y="55" width="8" height="10" rx="1.5"/>
+            <rect x="110" y="55" width="8" height="10" rx="1.5"/>
+            <rect x="55" y="2" width="10" height="8" rx="1.5" transform="rotate(30 60 60)"/>
+            <rect x="55" y="2" width="10" height="8" rx="1.5" transform="rotate(60 60 60)"/>
+            <rect x="55" y="2" width="10" height="8" rx="1.5" transform="rotate(120 60 60)"/>
+            <rect x="55" y="2" width="10" height="8" rx="1.5" transform="rotate(150 60 60)"/>
+            <rect x="55" y="2" width="10" height="8" rx="1.5" transform="rotate(210 60 60)"/>
+            <rect x="55" y="2" width="10" height="8" rx="1.5" transform="rotate(240 60 60)"/>
+            <rect x="55" y="2" width="10" height="8" rx="1.5" transform="rotate(300 60 60)"/>
+            <rect x="55" y="2" width="10" height="8" rx="1.5" transform="rotate(330 60 60)"/>
+          </g>
+          <circle cx="60" cy="60" r="51" fill="url(#navyBg)" stroke="url(#goldRing)" stroke-width="4.5"/>
+          <circle cx="60" cy="60" r="43" fill="none" stroke="#476694" stroke-width="1" stroke-dasharray="3 2"/>
+          <circle cx="36" cy="56" r="10" fill="none" stroke="#94a3b8" stroke-width="3.5" stroke-dasharray="4 2.5"/>
+          <circle cx="36" cy="56" r="4" fill="#1e3a5f"/>
+          <path d="M42 29h24l8 8v34a3 3 0 0 1-3 3H42a3 3 0 0 1-3-3V32a3 3 0 0 1 3-3z" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+          <path d="M66 29v8h8" fill="#cbd5e1"/>
+          <line x1="44" y1="45" x2="69" y2="45" stroke="#cbd5e1" stroke-width="1.5"/>
+          <line x1="44" y1="53" x2="69" y2="53" stroke="#cbd5e1" stroke-width="1.5"/>
+          <line x1="44" y1="61" x2="61" y2="61" stroke="#cbd5e1" stroke-width="1.5"/>
+          <line x1="53" y1="41" x2="53" y2="67" stroke="#cbd5e1" stroke-width="1.5"/>
+          <path d="M47 51l5 5 11-12" fill="none" stroke="#16a34a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M84 36l-6 10h6l-4 10 10-12h-6z" fill="#facc15"/>
+          <path d="M81 63a13 13 0 0 1-21 8" fill="none" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round"/>
+          <polygon points="58,68 63,75 55,75" fill="#38bdf8"/>
+          <path d="M61 60a13 13 0 0 1 21-4" fill="none" stroke="url(#goldRing)" stroke-width="3.5" stroke-linecap="round"/>
+          <polygon points="85,58 78,53 84,50" fill="#f3d078"/>
+          <path d="M26 83h68l-4 10H30z" fill="url(#goldRing)"/>
+          <text x="60" y="90.5" text-anchor="middle" font-size="7.5" font-weight="800" fill="#0f172a" font-family="sans-serif">МТРиО • ФСБЦ</text>
+        </svg>
+      </div>
+      <div class="header-text">
+        <h1>Автозаполнение рабочих шаблонов по справочникам МТРиО и ФГИС (ФСБЦ)</h1>
+        <p class="subtitle">
+          Автораспознавание структуры таблиц • Кэш справочников на 7 дней • Точечная правка XML в <code>.xlsm</code> / <code>.xlsx</code> без потери макросов, кнопок и формул
+        </p>
+      </div>
+    </header>
+
+    <div class="settings-bar">
+      <div class="settings-group">
+        <label>
+          Дата актуальности ФСБЦ:
+          <input type="date" id="targetDate" />
+        </label>
+        <label>
+          <input type="checkbox" id="lowerUnits" checked />
+          Единицы измерения в нижнем регистре (<code>ШТ → шт</code>, <code>1000 М → 1000м</code>)
+        </label>
+        <label>
+          <input type="checkbox" id="updateSoSheets" checked />
+          Обновлять листы спецификаций (<code>СО ...</code>)
+        </label>
+      </div>
+      <button type="button" class="btn-cache-clear" id="btnClearCache" title="Удалить сохранённые на 7 дней справочники из кэша браузера">
+        Очистить кэш справочников (7 дн.)
+      </button>
+    </div>
+
+    <div class="drop-grid">
+      <!-- Окно 1: Единое окно для загрузки обоих справочников -->
+      <div class="dropzone" id="dzRefs">
+        <input type="file" id="fileRefs" accept=".xlsx,.xls,.xlsm" multiple />
+        <span class="dz-badge">Окно 1 · Справочники (МТР + ФСБЦ)</span>
+        <div class="dz-title">Загрузите два справочника сразу (или по очереди)</div>
+        <div class="dz-hint">Перетащите <code>Справочник МТРиО.xlsx</code> и <code>Справочник соответствий ФГИС и МДМ.xlsx</code> в это окно</div>
+        <div class="ref-list" id="refListStatus">
+          <div class="ref-item miss" id="itemMtrio"><span>1. Справочник МТРиО: <em>проверка кэша...</em></span></div>
+          <div class="ref-item miss" id="itemFgis"><span>2. Соответствия ФГИС/ФСБЦ: <em>проверка кэша...</em></span></div>
+        </div>
+      </div>
+
+      <!-- Окно 2: Рабочий шаблон -->
+      <div class="dropzone" id="dzTemplate">
+        <input type="file" id="fileTemplate" accept=".xlsm,.xlsx" />
+        <span class="dz-badge">Окно 2 · Рабочая таблица</span>
+        <div class="dz-title">Рабочий шаблон (.xlsm / .xlsx)</div>
+        <div class="dz-hint">Перетащите рабочий файл сюда или нажмите для выбора</div>
+        <div class="dz-status" id="statusTemplate">Файл не загружен</div>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button type="button" class="action-btn btn-primary" id="btnProcess" disabled>Выполнить обновление</button>
+      <button type="button" class="action-btn btn-success hidden" id="btnDownload">Скачать обновлённый файл</button>
+      <button type="button" class="action-btn btn-secondary hidden" id="btnExportReport">Скачать отчёт сверки (.xlsx)</button>
+    </div>
+
+    <div id="resultsArea" class="hidden">
+      <div class="summary-grid" id="summaryGrid"></div>
+
+      <div class="panel">
+        <div class="panel-toolbar">
+          <div class="tabs" id="filterTabs">
+            <button type="button" class="tab active" data-filter="all">Все позиции</button>
+            <button type="button" class="tab" data-filter="changed">Изменённые</button>
+            <button type="button" class="tab" data-filter="expired">Истёк срок ФСБЦ</button>
+            <button type="button" class="tab" data-filter="no_mtrio">Нет в МТРиО</button>
+            <button type="button" class="tab" data-filter="no_fgis">Нет в ФСБЦ</button>
+          </div>
+          <input type="text" class="search-input" id="searchInput" placeholder="Поиск по коду МДМ, названию, маркам, ФСБЦ..." />
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Лист / Таблица</th>
+                <th>Стр.</th>
+                <th>Код МДМ</th>
+                <th>Наименование</th>
+                <th>Тип, марка</th>
+                <th>Ед.</th>
+                <th>Код ФСБЦ</th>
+                <th>Наименование ФСБЦ</th>
+                <th>Ед. ФСБЦ</th>
+                <th>Кпер.</th>
+                <th>Статус</th>
+              </tr>
+            </thead>
+            <tbody id="reportBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CACHE_DB_NAME = "MtrFsbcRefCacheDB_v2";
+    const CACHE_STORE_NAME = "dictionaries";
+    const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 дней
+
+    const state = {
+      mtrioMap: null,      // Map<number, { name: string, unit: string }>
+      mtrioMeta: null,     // { fileName, count, expiresAt }
+      fgisRows: null,      // Array of parsed FGIS rows
+      fgisMeta: null,      // { fileName, count, expiresAt }
+      templateBuffer: null,
+      templateName: "",
+      outputBlob: null,
+      outputFileName: "",
+      reportLogs: [],
+      currentFilter: "all"
+    };
+
+    const targetDateInput = document.getElementById("targetDate");
+    targetDateInput.value = new Date().toISOString().slice(0, 10);
+
+    // --- IndexedDB 7-Day Cache Layer ---
+    function openCacheDB() {
+      return new Promise((resolve, reject) => {
+        if (!window.indexedDB) return reject(new Error("IndexedDB не поддерживается"));
+        const req = indexedDB.open(CACHE_DB_NAME, 1);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(CACHE_STORE_NAME)) {
+            db.createObjectStore(CACHE_STORE_NAME, { keyPath: "key" });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function saveCacheRecord(key, payload) {
+      try {
+        const db = await openCacheDB();
+        const now = Date.now();
+        const record = {
+          key,
+          savedAt: now,
+          expiresAt: now + CACHE_TTL_MS,
+          ...payload
+        };
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(CACHE_STORE_NAME, "readwrite");
+          tx.objectStore(CACHE_STORE_NAME).put(record);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+        return record;
+      } catch (e) {
+        console.warn("Cache write skipped:", e);
+        return null;
+      }
+    }
+
+    async function loadCacheRecord(key) {
+      try {
+        const db = await openCacheDB();
+        const record = await new Promise((resolve, reject) => {
+          const tx = db.transaction(CACHE_STORE_NAME, "readonly");
+          const req = tx.objectStore(CACHE_STORE_NAME).get(key);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => reject(req.error);
+        });
+        if (!record) {
+          db.close();
+          return null;
+        }
+        if (Date.now() > record.expiresAt) {
+          await new Promise((resolve) => {
+            const tx = db.transaction(CACHE_STORE_NAME, "readwrite");
+            tx.objectStore(CACHE_STORE_NAME).delete(key);
+            tx.oncomplete = () => resolve();
+          });
+          db.close();
+          return null;
+        }
+        db.close();
+        return record;
+      } catch (e) {
+        console.warn("Cache read skipped:", e);
+        return null;
+      }
+    }
+
+    async function clearAllCache() {
+      try {
+        const db = await openCacheDB();
+        await new Promise((resolve) => {
+          const tx = db.transaction(CACHE_STORE_NAME, "readwrite");
+          tx.objectStore(CACHE_STORE_NAME).clear();
+          tx.oncomplete = () => resolve();
+        });
+        db.close();
+      } catch (e) {
+        console.warn("Cache clear error:", e);
+      }
+    }
+
+    function formatCacheBadge(expiresAt) {
+      const expDate = new Date(expiresAt);
+      const daysLeft = Math.max(1, Math.ceil((expiresAt - Date.now()) / (24 * 60 * 60 * 1000)));
+      const dateStr = expDate.toLocaleDateString("ru-RU");
+      return `Кэш до ${dateStr} (~${daysLeft} дн.)`;
+    }
+
+    // --- Normalization & Parsing Helpers ---
+    function normCode(val) {
+      if (val === null || val === undefined) return null;
+      const s = String(val).replace(/[\s\u00A0]+/g, "").replace(/\.0+$/, "");
+      if (!/^\d+$/.test(s)) return null;
+      const n = parseInt(s, 10);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    }
+
+    function normUnit(val, toLower = true) {
+      if (val === null || val === undefined || String(val).trim() === "") return "-";
+      let s = String(val).trim();
+      if (toLower) s = s.toLowerCase();
+      s = s.replace(/^(\d+)\s+([а-яa-z0-9]+)$/i, "$1$2");
+      return s;
+    }
+
+    function normCoef(val) {
+      if (val === null || val === undefined || String(val).trim() === "") return "-";
+      const s = String(val).replace(/[\s\u00A0]+/g, "").replace(",", ".");
+      const f = parseFloat(s);
+      if (!Number.isFinite(f)) return "-";
+      if (Math.abs(f - Math.round(f)) < 1e-11) return Math.round(f);
+      return Math.round(f * 1e10) / 1e10;
+    }
+
+    function parseExcelDateUTC(val) {
+      if (val === null || val === undefined || val === "") return null;
+      if (val instanceof Date && !isNaN(val.getTime())) {
+        return Date.UTC(val.getFullYear(), val.getMonth(), val.getDate());
+      }
+      if (typeof val === "number" && Number.isFinite(val)) {
+        const parsed = XLSX.SSF.parse_date_code(val);
+        if (parsed && parsed.y && parsed.m && parsed.d) {
+          return Date.UTC(parsed.y, parsed.m - 1, parsed.d);
+        }
+      }
+      const s = String(val).trim();
+      let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3]);
+      m = s.match(/^(\d{2})\.(\d{2})\.(\d{4})/);
+      if (m) return Date.UTC(+m[3], +m[2] - 1, +m[1]);
+      return null;
+    }
+
+    function parseTargetDateUTC(dateStr) {
+      const m = String(dateStr || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!m) {
+        const now = new Date();
+        return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+      }
+      return Date.UTC(+m[1], +m[2] - 1, +m[3]);
+    }
+
+    function colLettersToIndex(letters) {
+      let col = 0;
+      for (let i = 0; i < letters.length; i++) {
+        col = col * 26 + (letters.charCodeAt(i) - 64);
+      }
+      return col;
+    }
+
+    function indexToColLetters(col) {
+      let s = "";
+      while (col > 0) {
+        const rem = (col - 1) % 26;
+        s = String.fromCharCode(65 + rem) + s;
+        col = Math.floor((col - 1) / 26);
+      }
+      return s;
+    }
+
+    function fixSheetRange(ws) {
+      let minR = Infinity, minC = Infinity, maxR = -1, maxC = -1;
+      for (const key of Object.keys(ws)) {
+        if (key.startsWith("!")) continue;
+        const m = key.match(/^([A-Z]+)(\d+)$/);
+        if (!m) continue;
+        const c = colLettersToIndex(m[1]);
+        const r = parseInt(m[2], 10);
+        if (r < minR) minR = r;
+        if (r > maxR) maxR = r;
+        if (c < minC) minC = c;
+        if (c > maxC) maxC = c;
+      }
+      if (maxR >= 1 && maxC >= 1) {
+        ws["!ref"] = `${indexToColLetters(minC)}${minR}:${indexToColLetters(maxC)}${maxR}`;
+      }
+    }
+
+    function parseRangeRef(ref) {
+      const [startRef, endRef] = ref.split(":");
+      const m1 = startRef.match(/^([A-Z]+)(\d+)$/);
+      const m2 = endRef.match(/^([A-Z]+)(\d+)$/);
+      return {
+        minCol: colLettersToIndex(m1[1]),
+        minRow: parseInt(m1[2], 10),
+        maxCol: colLettersToIndex(m2[1]),
+        maxRow: parseInt(m2[2], 10)
+      };
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function escapeRegex(str) {
+      return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+
+    // --- Separate 'Тип, марка' from MTRiO 'Наименование' to match original template layout without duplicates ---
+    function normHomoglyphs(s) {
+      return s
+        .replace(/(\d)[xXХ](\d)/g, "$1х$2")
+        .replace(/[–—]/g, "-");
+    }
+
+    function cleanupSplitName(s) {
+      return s
+        .replace(/\(\s*\)/g, "")
+        .replace(/\s+/g, " ")
+        .replace(/^[\s,;-]+|[\s,;-]+$/g, "");
+    }
+
+    function stripTypeFromName(mtrioName, typeVal) {
+      if (!mtrioName) return "";
+      const nameStr = String(mtrioName).trim();
+      if (typeVal === null || typeVal === undefined) return nameStr;
+      const tStr = String(typeVal).trim();
+      if (!tStr || tStr === "0" || tStr === "-") return nameStr;
+
+      const nNorm = normHomoglyphs(nameStr);
+      const tNorm = normHomoglyphs(tStr);
+
+      // 1. Exact substring match (case-insensitive, homoglyph-normalized)
+      const idx = nNorm.toLowerCase().indexOf(tNorm.toLowerCase());
+      if (idx !== -1) {
+        let start = idx;
+        let end = idx + tNorm.length;
+        if (start > 0 && end < nameStr.length && nameStr[start - 1] === "(" && nameStr[end] === ")") {
+          start -= 1;
+          end += 1;
+        }
+        return cleanupSplitName(nameStr.slice(0, start) + " " + nameStr.slice(end));
+      }
+
+      // 2. Flexible token regex (handles optional parens, spaces between digits/units, dashes)
+      const tClean = tNorm
+        .replace(/[()«»"]/g, " ")
+        .replace(/(\d)([а-яa-zё])/gi, "$1 $2");
+      const tokens = tClean.split(/[\s\-/]+/).filter(Boolean).map(escapeRegex);
+      if (tokens.length > 0) {
+        const pattern = new RegExp("\\(?" + tokens.join("[\\s\\-/()]*") + "\\)?", "i");
+        const m = nNorm.match(pattern);
+        if (m && m.index !== undefined) {
+          return cleanupSplitName(nameStr.slice(0, m.index) + " " + nameStr.slice(m.index + m[0].length));
+        }
+      }
+
+      // 3. Inflected "марка Б" vs "марки Б"
+      if (/^марка\s+/i.test(tNorm)) {
+        const rest = escapeRegex(tNorm.replace(/^марка\s+/i, "").trim());
+        const m = nNorm.match(new RegExp("марк[аиеу]\\s+" + rest, "i"));
+        if (m && m.index !== undefined) {
+          return cleanupSplitName(nameStr.slice(0, m.index) + " " + nameStr.slice(m.index + m[0].length));
+        }
+      }
+
+      // 4. Prefix code like "РКК-25/40" -> "РКК"
+      const prefMatch = tNorm.match(/^([А-ЯA-ZЁ]{2,10})[\-\s]/);
+      if (prefMatch) {
+        const pref = escapeRegex(prefMatch[1]);
+        const m = nNorm.match(new RegExp("(?:^|\\s)" + pref + "(?:\\s|$)"));
+        if (m && m.index !== undefined) {
+          return cleanupSplitName(nameStr.slice(0, m.index) + " " + nameStr.slice(m.index + m[0].length));
+        }
+      }
+
+      // 5. Multi-part Type whose components appear separately in Name (e.g. "16П 09Г2С ГОСТ 8240-97" or "РА-3 (3.407.1-143.8)")
+      let parts = tNorm
+        .split(/\s+(?=ГОСТ|DIN|ТУ|ОСТ|\d+\.\d+)/i)
+        .map(p => p.replace(/^[() ]+|[() ]+$/g, ""))
+        .filter(Boolean);
+      if (parts.length === 1) {
+        parts = tNorm.split(/\s+/).map(p => p.replace(/^[() ]+|[() ]+$/g, "")).filter(p => p.length >= 2);
+      }
+      if (parts.length >= 2) {
+        let curOrig = nameStr;
+        let curNorm = nNorm;
+        let matchedAll = true;
+        for (const p of parts) {
+          const rx = new RegExp("\\(?" + escapeRegex(p) + "\\)?", "i");
+          const m = curNorm.match(rx);
+          if (m && m.index !== undefined) {
+            curOrig = curOrig.slice(0, m.index) + " " + curOrig.slice(m.index + m[0].length);
+            curNorm = curNorm.slice(0, m.index) + " " + curNorm.slice(m.index + m[0].length);
+          } else {
+            matchedAll = false;
+            break;
+          }
+        }
+        if (matchedAll) {
+          return cleanupSplitName(curOrig);
+        }
+      }
+
+      return nameStr;
+    }
+
+    // --- UI Status Updates ---
+    function updateRefsUI(errorMsg = null) {
+      const dz = document.getElementById("dzRefs");
+      const elMtrio = document.getElementById("itemMtrio");
+      const elFgis  = document.getElementById("itemFgis");
+
+      if (state.mtrioMap && state.mtrioMeta) {
+        elMtrio.className = "ref-item ok";
+        elMtrio.innerHTML =
+          `<span>✓ <strong>МТРиО:</strong> ${escapeHtml(state.mtrioMeta.fileName)} (${state.mtrioMeta.count.toLocaleString("ru-RU")} поз.)</span>` +
+          (state.mtrioMeta.expiresAt ? `<span class="cache-pill">${formatCacheBadge(state.mtrioMeta.expiresAt)}</span>` : "");
+      } else {
+        elMtrio.className = "ref-item miss";
+        elMtrio.innerHTML = `<span>1. <strong>Справочник МТРиО:</strong> <em>не загружен</em></span>`;
+      }
+
+      if (state.fgisRows && state.fgisMeta) {
+        elFgis.className = "ref-item ok";
+        elFgis.innerHTML =
+          `<span>✓ <strong>ФГИС (ФСБЦ):</strong> ${escapeHtml(state.fgisMeta.fileName)} (${state.fgisMeta.count.toLocaleString("ru-RU")} строк)</span>` +
+          (state.fgisMeta.expiresAt ? `<span class="cache-pill">${formatCacheBadge(state.fgisMeta.expiresAt)}</span>` : "");
+      } else {
+        elFgis.className = "ref-item miss";
+        elFgis.innerHTML = `<span>2. <strong>Соответствия ФГИС/ФСБЦ:</strong> <em>не загружен</em></span>`;
+      }
+
+      dz.classList.remove("loaded", "partial", "error");
+      if (errorMsg) {
+        dz.classList.add("error");
+      } else if (state.mtrioMap && state.fgisRows) {
+        dz.classList.add("loaded");
+      } else if (state.mtrioMap || state.fgisRows) {
+        dz.classList.add("partial");
+      }
+
+      document.getElementById("btnProcess").disabled = !(
+        state.mtrioMap && state.fgisRows && state.templateBuffer
+      );
+    }
+
+    // Restore 7-day cached dictionaries on page load
+    (async function restoreCachedDictionaries() {
+      const cachedMtrio = await loadCacheRecord("mtrio");
+      if (cachedMtrio && Array.isArray(cachedMtrio.entries) && cachedMtrio.entries.length > 0) {
+        state.mtrioMap = new Map(cachedMtrio.entries);
+        state.mtrioMeta = {
+          fileName: cachedMtrio.fileName,
+          count: state.mtrioMap.size,
+          expiresAt: cachedMtrio.expiresAt
+        };
+      }
+
+      const cachedFgis = await loadCacheRecord("fgis");
+      if (cachedFgis && Array.isArray(cachedFgis.rows) && cachedFgis.rows.length > 0) {
+        state.fgisRows = cachedFgis.rows;
+        state.fgisMeta = {
+          fileName: cachedFgis.fileName,
+          count: state.fgisRows.length,
+          expiresAt: cachedFgis.expiresAt
+        };
+      }
+
+      updateRefsUI();
+    })();
+
+    document.getElementById("btnClearCache").addEventListener("click", async () => {
+      await clearAllCache();
+      state.mtrioMap = null;
+      state.mtrioMeta = null;
+      state.fgisRows = null;
+      state.fgisMeta = null;
+      updateRefsUI();
+    });
+
+    // --- Auto-detect and Parse Reference File (MTRiO vs FGIS) ---
+    async function handleReferenceFile(file) {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: "array", cellDates: true, nodim: true });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      fixSheetRange(ws);
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
+
+      // Check if FGIS correspondence file
+      let subHeaderIdx = -1;
+      let idxMdmCode = 0, idxFgisCode = 3, idxFgisName = 4, idxFgisUnit = 5, idxCoef = 6, idxStart = 7, idxEnd = 8;
+      for (let i = 0; i < Math.min(15, rows.length); i++) {
+        const r = (rows[i] || []).map(v => String(v || "").trim());
+        const fgisCol = r.findIndex(x => x.includes("ФГИС") && x.includes("Код"));
+        if (fgisCol !== -1) {
+          subHeaderIdx = i;
+          idxFgisCode = fgisCol;
+          idxFgisName = fgisCol + 1;
+          idxFgisUnit = fgisCol + 2;
+          const topR = i > 0 ? (rows[i - 1] || []).map(v => String(v || "").trim()) : [];
+          const cCoef = topR.findIndex(x => x.toLowerCase().includes("коэф"));
+          const cStart = topR.findIndex(x => x.toLowerCase().includes("начал"));
+          const cEnd = topR.findIndex(x => x.toLowerCase().includes("оконч"));
+          if (cCoef !== -1) idxCoef = cCoef;
+          if (cStart !== -1) idxStart = cStart;
+          if (cEnd !== -1) idxEnd = cEnd;
+          break;
+        }
+      }
+
+      if (subHeaderIdx !== -1) {
+        const parsed = [];
+        for (let i = subHeaderIdx + 1; i < rows.length; i++) {
+          const r = rows[i];
+          if (!r) continue;
+          const cid = normCode(r[idxMdmCode]);
+          if (!cid) continue;
+          const fgisCode = String(r[idxFgisCode] || "").trim();
+          if (!fgisCode) continue;
+          parsed.push({
+            origIdx: i,
+            codeInt: cid,
+            fgisCode,
+            fgisName: String(r[idxFgisName] || "").trim(),
+            fgisUnit: String(r[idxFgisUnit] || "").trim(),
+            coef: normCoef(r[idxCoef]),
+            startMs: parseExcelDateUTC(r[idxStart]),
+            endMs: parseExcelDateUTC(r[idxEnd])
+          });
+        }
+        if (parsed.length === 0) {
+          throw new Error(`В файле "${file.name}" не найдено строк соответствий ФСБЦ`);
+        }
+        state.fgisRows = parsed;
+        const saved = await saveCacheRecord("fgis", { fileName: file.name, rows: parsed });
+        state.fgisMeta = {
+          fileName: file.name,
+          count: parsed.length,
+          expiresAt: saved ? saved.expiresAt : null
+        };
+        return;
+      }
+
+      // Check if MTRiO reference file
+      let headerIdx = -1;
+      let idxCode = -1, idxName = -1, idxUnit = -1;
+      for (let i = 0; i < Math.min(15, rows.length); i++) {
+        const r = (rows[i] || []).map(v => String(v || "").trim());
+        if (r.includes("Код") && r.includes("Наименование")) {
+          headerIdx = i;
+          idxCode = r.indexOf("Код");
+          idxName = r.indexOf("Наименование");
+          idxUnit = r.findIndex(x => x.toLowerCase().startsWith("ед"));
+          break;
+        }
+      }
+
+      if (headerIdx !== -1) {
+        const map = new Map();
+        for (let i = headerIdx + 1; i < rows.length; i++) {
+          const r = rows[i];
+          if (!r) continue;
+          const cid = normCode(r[idxCode]);
+          if (!cid) continue;
+          const name = String(r[idxName] || "").trim();
+          const unit = idxUnit >= 0 ? String(r[idxUnit] || "").trim() : "";
+          map.set(cid, { name, unit });
+        }
+        if (map.size === 0) {
+          throw new Error(`В файле "${file.name}" не найдено позиций с кодом МДМ`);
+        }
+        state.mtrioMap = map;
+        const saved = await saveCacheRecord("mtrio", {
+          fileName: file.name,
+          entries: Array.from(map.entries())
+        });
+        state.mtrioMeta = {
+          fileName: file.name,
+          count: map.size,
+          expiresAt: saved ? saved.expiresAt : null
+        };
+        return;
+      }
+
+      throw new Error(`Не удалось распознать формат справочника "${file.name}"`);
+    }
+
+    // Setup Dropzone 1 (Multi-file References)
+    (function setupRefsDropzone() {
+      const dz = document.getElementById("dzRefs");
+      const inp = document.getElementById("fileRefs");
+
+      const processFiles = async (fileList) => {
+        if (!fileList || fileList.length === 0) return;
+        try {
+          for (const f of fileList) {
+            await handleReferenceFile(f);
+          }
+          updateRefsUI();
+        } catch (err) {
+          updateRefsUI(err.message);
+          alert(err.message);
+        }
+      };
+
+      dz.addEventListener("click", () => inp.click());
+      inp.addEventListener("change", (e) => processFiles(e.target.files));
+      dz.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dz.classList.add("dragover");
+      });
+      dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+      dz.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dz.classList.remove("dragover");
+        processFiles(e.dataTransfer.files);
+      });
+    })();
+
+    // Setup Dropzone 2 (Working Template)
+    (function setupTemplateDropzone() {
+      const dz = document.getElementById("dzTemplate");
+      const inp = document.getElementById("fileTemplate");
+      const st  = document.getElementById("statusTemplate");
+
+      const processTemplate = async (file) => {
+        if (!file) return;
+        try {
+          const buf = await file.arrayBuffer();
+          const zip = await JSZip.loadAsync(buf);
+          if (!zip.file("xl/workbook.xml")) {
+            throw new Error("Файл не является корректным архивом Excel (.xlsm/.xlsx)");
+          }
+          state.templateBuffer = buf;
+          state.templateName = file.name;
+          const hasVba = Boolean(zip.file("xl/vbaProject.bin"));
+          dz.classList.remove("error");
+          dz.classList.add("loaded");
+          st.textContent = `✓ ${file.name} (${hasVba ? "макросы VBA сохраняются" : "книга XLSX"})`;
+        } catch (err) {
+          state.templateBuffer = null;
+          dz.classList.remove("loaded");
+          dz.classList.add("error");
+          st.textContent = `Ошибка: ${err.message}`;
+        }
+        updateRefsUI();
+      };
+
+      dz.addEventListener("click", () => inp.click());
+      inp.addEventListener("change", (e) => processTemplate(e.target.files[0]));
+      dz.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dz.classList.add("dragover");
+      });
+      dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+      dz.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dz.classList.remove("dragover");
+        processTemplate(e.dataTransfer.files[0]);
+      });
+    })();
+
+    // --- Core Universal Detection & XML Patching ---
+    const NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    const NS_REL  = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const NS_XML  = "http://www.w3.org/XML/1998/namespace";
+
+    function buildActiveFgisLookup(fgisRows, targetMs) {
+      const activeMap = new Map();
+      const allCodes = new Set();
+
+      for (const row of fgisRows) {
+        allCodes.add(row.codeInt);
+        const startOk = row.startMs === null || row.startMs <= targetMs;
+        const endOk   = row.endMs === null || row.endMs >= targetMs;
+        if (!startOk || !endOk) continue;
+
+        const prev = activeMap.get(row.codeInt);
+        if (!prev) {
+          activeMap.set(row.codeInt, row);
+        } else {
+          const prevStart = prev.startMs ?? -Infinity;
+          const currStart = row.startMs ?? -Infinity;
+          if (currStart > prevStart || (currStart === prevStart && row.origIdx > prev.origIdx)) {
+            activeMap.set(row.codeInt, row);
+          }
+        }
+      }
+
+      const expiredCodes = new Set();
+      for (const cid of allCodes) {
+        if (!activeMap.has(cid)) expiredCodes.add(cid);
+      }
+      return { activeMap, expiredCodes };
+    }
+
+    function applyCellContent(doc, cEl, kind, val) {
+      while (cEl.firstChild) cEl.removeChild(cEl.firstChild);
+      cEl.removeAttribute("cm");
+
+      if (kind === "str") {
+        cEl.setAttribute("t", "inlineStr");
+        const isEl = doc.createElementNS(NS_MAIN, "is");
+        const tEl  = doc.createElementNS(NS_MAIN, "t");
+        if (val.startsWith(" ") || val.endsWith(" ")) {
+          tEl.setAttributeNS(NS_XML, "xml:space", "preserve");
+        }
+        tEl.textContent = val;
+        isEl.appendChild(tEl);
+        cEl.appendChild(isEl);
+      } else if (kind === "num") {
+        cEl.removeAttribute("t");
+        const vEl = doc.createElementNS(NS_MAIN, "v");
+        vEl.textContent = String(val);
+        cEl.appendChild(vEl);
+      } else if (kind === "formula") {
+        cEl.removeAttribute("t");
+        const fEl = doc.createElementNS(NS_MAIN, "f");
+        fEl.textContent = String(val).replace(/^=/, "");
+        cEl.appendChild(fEl);
+      }
+    }
+
+    function patchWorksheetXml(xmlText, cellUpdates) {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(xmlText, "application/xml");
+
+      const byRow = new Map();
+      for (const [ref, spec] of Object.entries(cellUpdates)) {
+        const m = ref.match(/^([A-Z]+)(\d+)$/);
+        const rIdx = parseInt(m[2], 10);
+        if (!byRow.has(rIdx)) byRow.set(rIdx, []);
+        byRow.get(rIdx).push({ ref, colIdx: colLettersToIndex(m[1]), spec });
+      }
+
+      const rows = doc.getElementsByTagNameNS(NS_MAIN, "row");
+      for (let i = 0; i < rows.length; i++) {
+        const rowEl = rows[i];
+        const rIdx = parseInt(rowEl.getAttribute("r"), 10);
+        const targets = byRow.get(rIdx);
+        if (!targets) continue;
+
+        const existingMap = new Map();
+        const cNodes = rowEl.getElementsByTagNameNS(NS_MAIN, "c");
+        for (let j = 0; j < cNodes.length; j++) {
+          existingMap.set(cNodes[j].getAttribute("r"), cNodes[j]);
+        }
+
+        let fallbackStyle = null;
+        for (let j = 0; j < cNodes.length; j++) {
+          if (cNodes[j].hasAttribute("s")) {
+            fallbackStyle = cNodes[j].getAttribute("s");
+            break;
+          }
+        }
+
+        targets.sort((a, b) => a.colIdx - b.colIdx);
+        for (const t of targets) {
+          let cEl = existingMap.get(t.ref);
+          if (cEl) {
+            applyCellContent(doc, cEl, t.spec.kind, t.spec.val);
+          } else {
+            cEl = doc.createElementNS(NS_MAIN, "c");
+            cEl.setAttribute("r", t.ref);
+            if (fallbackStyle) cEl.setAttribute("s", fallbackStyle);
+            applyCellContent(doc, cEl, t.spec.kind, t.spec.val);
+
+            let inserted = false;
+            const curCells = rowEl.getElementsByTagNameNS(NS_MAIN, "c");
+            for (let k = 0; k < curCells.length; k++) {
+              const curCol = colLettersToIndex(curCells[k].getAttribute("r").replace(/\d+/g, ""));
+              if (curCol > t.colIdx) {
+                rowEl.insertBefore(cEl, curCells[k]);
+                inserted = true;
+                break;
+              }
+            }
+            if (!inserted) rowEl.appendChild(cEl);
+          }
+        }
+      }
+
+      const serializer = new XMLSerializer();
+      let out = serializer.serializeToString(doc);
+      out = out.replace(/^<\?xml[^?]*\?>\s*/i, "");
+      return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n' + out;
+    }
+
+    document.getElementById("btnProcess").addEventListener("click", async () => {
+      const btn = document.getElementById("btnProcess");
+      btn.disabled = true;
+      btn.textContent = "Обработка...";
+
+      try {
+        const toLower = document.getElementById("lowerUnits").checked;
+        const doSoSheets = document.getElementById("updateSoSheets").checked;
+        const targetMs = parseTargetDateUTC(targetDateInput.value);
+
+        const { activeMap, expiredCodes } = buildActiveFgisLookup(state.fgisRows, targetMs);
+        const zip = await JSZip.loadAsync(state.templateBuffer);
+        const wbSheetJs = XLSX.read(state.templateBuffer, { type: "array", nodim: true });
+        for (const sName of wbSheetJs.SheetNames) {
+          fixSheetRange(wbSheetJs.Sheets[sName]);
+        }
+
+        const parser = new DOMParser();
+        const wbDoc = parser.parseFromString(await zip.file("xl/workbook.xml").async("string"), "application/xml");
+        const relsDoc = parser.parseFromString(await zip.file("xl/_rels/workbook.xml.rels").async("string"), "application/xml");
+
+        const ridToTarget = new Map();
+        for (const rel of relsDoc.getElementsByTagName("Relationship")) {
+          const target = rel.getAttribute("Target").replace(/^\/?xl\//, "");
+          ridToTarget.set(rel.getAttribute("Id"), "xl/" + target);
+        }
+
+        const sheetToXmlPath = new Map();
+        for (const sh of wbDoc.getElementsByTagNameNS(NS_MAIN, "sheet")) {
+          const name = sh.getAttribute("name");
+          const rid = sh.getAttributeNS(NS_REL, "id") || sh.getAttribute("r:id");
+          if (rid && ridToTarget.has(rid)) {
+            sheetToXmlPath.set(name, ridToTarget.get(rid));
+          }
+        }
+
+        const updatesByXml = {};
+        const logs = [];
+
+        function queueCell(xmlPath, row, col, kind, val) {
+          if (!updatesByXml[xmlPath]) updatesByXml[xmlPath] = {};
+          const ref = indexToColLetters(col) + row;
+          updatesByXml[xmlPath][ref] = { kind, val };
+        }
+
+        // --- A. Auto-detect and update all Reference Material Smart Tables ---
+        for (const [sName, xmlPath] of sheetToXmlPath.entries()) {
+          const relsPath = xmlPath.replace("xl/worksheets/", "xl/worksheets/_rels/") + ".rels";
+          const wsJs = wbSheetJs.Sheets[sName];
+          if (!wsJs || !zip.file(relsPath)) continue;
+
+          const sRelsDoc = parser.parseFromString(await zip.file(relsPath).async("string"), "application/xml");
+          for (const rel of sRelsDoc.getElementsByTagName("Relationship")) {
+            if (!rel.getAttribute("Type").endsWith("/table")) continue;
+            const tPath = rel.getAttribute("Target").replace(/^\.\.\//, "xl/");
+            if (!zip.file(tPath)) continue;
+
+            const tDoc = parser.parseFromString(await zip.file(tPath).async("string"), "application/xml");
+            const tblEl = tDoc.getElementsByTagNameNS(NS_MAIN, "table")[0];
+            if (!tblEl) continue;
+
+            const tName = tblEl.getAttribute("name");
+            const bounds = parseRangeRef(tblEl.getAttribute("ref"));
+            const colEls = tblEl.getElementsByTagNameNS(NS_MAIN, "tableColumn");
+            const headers = [];
+            for (let i = 0; i < colEls.length; i++) {
+              headers.push(colEls[i].getAttribute("name").replace(/\s+/g, " ").trim());
+            }
+
+            // Skip specification tables (they have 'Количество' / 'Кол-во' and are handled in Step B)
+            const hasQty = headers.some(h => /^количество$/i.test(h) || /^кол-во$/i.test(h));
+            if (hasQty) continue;
+
+            const idxType  = headers.findIndex(h => /^тип,\s*марка/i.test(h));
+            const idxName  = headers.findIndex(h => /^наименование$/i.test(h));
+            const idxCode  = headers.findIndex(h => /^код$/i.test(h) || /^код мдм$/i.test(h));
+            const idxEd    = headers.findIndex(h => /^ед\.?\s*изм\.?$/i.test(h));
+            const idx2Code = headers.findIndex(h => /^2\s*код$/i.test(h));
+            const idx2Ed   = headers.findIndex(h => /^2\s*ед\.?\s*изм\.?$/i.test(h));
+            const idx2Coef = headers.findIndex(h => /^2\s*пер\.?\s*коэф\.?$/i.test(h));
+            const idx2Name = headers.findIndex(h => /^2\s*наименование$/i.test(h));
+
+            if (idxCode === -1 || idxName === -1) continue;
+
+            for (let r = bounds.minRow + 1; r <= bounds.maxRow; r++) {
+              const cellCode = wsJs[indexToColLetters(bounds.minCol + idxCode) + r];
+              if (!cellCode || cellCode.f) continue;
+              const cid = normCode(cellCode.v);
+              if (!cid) continue;
+
+              const oldName  = String(wsJs[indexToColLetters(bounds.minCol + idxName) + r]?.v ?? "");
+              const origType = idxType >= 0 ? String(wsJs[indexToColLetters(bounds.minCol + idxType) + r]?.v ?? "") : "";
+              const oldEd    = idxEd >= 0 ? String(wsJs[indexToColLetters(bounds.minCol + idxEd) + r]?.v ?? "") : "";
+              const old2Code = idx2Code >= 0 ? String(wsJs[indexToColLetters(bounds.minCol + idx2Code) + r]?.v ?? "") : "";
+
+              const m = state.mtrioMap.get(cid);
+              let finalName = oldName;
+              let finalEd   = oldEd ? normUnit(oldEd, toLower) : "";
+
+              if (m) {
+                // Keep 'Тип, марка' intact and strip its duplicate from 'Наименование'
+                finalName = stripTypeFromName(m.name, origType);
+                finalEd   = normUnit(m.unit, toLower);
+                queueCell(xmlPath, r, bounds.minCol + idxName, "str", finalName);
+                if (idxEd >= 0) queueCell(xmlPath, r, bounds.minCol + idxEd, "str", finalEd);
+              } else if (idxEd >= 0 && finalEd) {
+                queueCell(xmlPath, r, bounds.minCol + idxEd, "str", finalEd);
+              }
+
+              const f = activeMap.get(cid);
+              let final2Code = "ОТСУТСТВУЕТ";
+              let final2Name = "ОТСУТСТВУЕТ";
+              let final2Ed   = "-";
+              let final2Coef = "-";
+
+              if (f) {
+                final2Code = f.fgisCode;
+                final2Name = f.fgisName;
+                final2Ed   = normUnit(f.fgisUnit, toLower);
+                final2Coef = f.coef;
+
+                if (idx2Code >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Code, "str", final2Code);
+                if (idx2Ed   >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Ed, "str", final2Ed);
+                if (idx2Coef >= 0) {
+                  queueCell(
+                    xmlPath, r, bounds.minCol + idx2Coef,
+                    typeof final2Coef === "number" ? "num" : "str",
+                    final2Coef
+                  );
+                }
+                if (idx2Name >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Name, "str", final2Name);
+              } else {
+                if (idx2Code >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Code, "str", "ОТСУТСТВУЕТ");
+                if (idx2Ed   >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Ed, "str", "-");
+                if (idx2Coef >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Coef, "str", "-");
+                if (idx2Name >= 0) queueCell(xmlPath, r, bounds.minCol + idx2Name, "str", "ОТСУТСТВУЕТ");
+              }
+
+              const isChanged =
+                oldName.trim() !== finalName.trim() ||
+                oldEd.trim() !== finalEd.trim() ||
+                (idx2Code >= 0 && old2Code.trim() !== final2Code.trim());
+
+              logs.push({
+                location: `${sName} [${tName}]`,
+                row: r,
+                code: cid,
+                oldName,
+                name: finalName,
+                type: origType.trim(),
+                ed: finalEd,
+                oldFgisCode: old2Code,
+                fgisCode: final2Code,
+                fgisName: final2Name,
+                fgisEd: final2Ed,
+                coef: final2Coef,
+                inMtrio: Boolean(m),
+                inFgis: Boolean(f),
+                isExpired: !f && expiredCodes.has(cid),
+                isChanged
+              });
+            }
+          }
+        }
+
+        // --- B. Auto-detect and update Specification Sheets ('СО ...' or any sheet with specification headers) ---
+        if (doSoSheets) {
+          for (const [sName, xmlPath] of sheetToXmlPath.entries()) {
+            const wsJs = wbSheetJs.Sheets[sName];
+            if (!wsJs || !wsJs["!ref"]) continue;
+            const bounds = parseRangeRef(wsJs["!ref"]);
+
+            // Find specification header row in rows 1..15
+            let hdrRow = -1;
+            let cName = -1, cType = -1, cCode = -1, cEd = -1, cQty = -1;
+            let cFn = -1, cFc = -1, cFe = -1, cFk = -1, cFq = -1, cTwoRowCoef = -1;
+
+            for (let r = bounds.minRow; r <= Math.min(15, bounds.maxRow); r++) {
+              const rowHeaders = {};
+              for (let c = bounds.minCol; c <= bounds.maxCol; c++) {
+                const cell = wsJs[indexToColLetters(c) + r];
+                if (cell && cell.v !== null && cell.v !== undefined) {
+                  rowHeaders[c] = String(cell.v).replace(/\s+/g, " ").trim();
+                }
+              }
+              const entries = Object.entries(rowHeaders);
+              const foundName = entries.find(([, v]) => /^наименование/i.test(v));
+              const foundCode = entries.find(([, v]) => /^(код мдм|код продукции|код)$/i.test(v));
+              const foundQty  = entries.find(([, v]) => /^(количество|кол-во)$/i.test(v));
+
+              if (foundName && foundCode && foundQty) {
+                hdrRow = r;
+                cName = parseInt(foundName[0], 10);
+                cCode = parseInt(foundCode[0], 10);
+                cQty  = parseInt(foundQty[0], 10);
+
+                for (const [colStr, val] of entries) {
+                  const col = parseInt(colStr, 10);
+                  if (/^тип,\s*марка/i.test(val)) cType = col;
+                  else if (/^ед\.?\s*(измерения|изм\.?)$/i.test(val)) cEd = col;
+                  else if (/^наименование кода заказа/i.test(val)) cFn = col;
+                  else if (/^код ресурса\s*\(фгис\)/i.test(val)) cFc = col;
+                  else if (/^ед\.?\s*(измерения|изм\.?)\s*\(фгис\)/i.test(val)) cFe = col;
+                  else if (/^коэф\.?\s*перевода$/i.test(val)) cFk = col;
+                  else if (/^кол-во с кпер/i.test(val)) cFq = col;
+                  else if (/^переводной коэф/i.test(val)) cTwoRowCoef = col;
+                }
+                break;
+              }
+            }
+
+            if (hdrRow === -1) continue;
+
+            const isTwoRowFormat = (cFc === -1 && cTwoRowCoef !== -1);
+
+            // Fix formula-based units on specification sheets where Nк2=1 forced "шт" instead of "компл"
+            for (let r = hdrRow + 1; r <= bounds.maxRow; r++) {
+              const cellCode = wsJs[indexToColLetters(cCode) + r];
+              const cellEd   = cEd !== -1 ? wsJs[indexToColLetters(cEd) + r] : null;
+
+              if (cellEd && cellEd.f && /МатКабели\[Nк2?\]/.test(String(cellEd.f)) && String(cellEd.f).includes('"компл"')) {
+                if (cellCode && cellCode.f && String(cellCode.f).includes("МатМуфты[Код]")) {
+                  queueCell(
+                    xmlPath, r, cEd, "formula",
+                    'IFERROR(INDEX(МатМуфты[Ед.изм.],MATCH(СоТраншея[[#This Row],[Тип, марка, обозначение документа, опросного листа ]],МатМуфты[Тип,марка],0)),"компл")'
+                  );
+                } else if (cellCode && !cellCode.f) {
+                  const cid = normCode(cellCode.v);
+                  const m = cid ? state.mtrioMap.get(cid) : null;
+                  if (m && m.unit) {
+                    queueCell(xmlPath, r, cEd, "str", normUnit(m.unit, toLower));
+                  }
+                }
+              }
+            }
+
+            // Iterate data rows
+            for (let r = hdrRow + 1; r <= bounds.maxRow; r++) {
+              const cellCode = wsJs[indexToColLetters(cCode) + r];
+              if (!cellCode || cellCode.f) continue;
+
+              const cellName = wsJs[indexToColLetters(cName) + r];
+              const cellEd   = cEd !== -1 ? wsJs[indexToColLetters(cEd) + r] : null;
+
+              // Skip column-number row (1, 2, 3, 4...)
+              const nameStr = String(cellName?.v ?? "").trim();
+              const edStr   = String(cellEd?.v ?? "").trim();
+              if (nameStr === "2" || edStr === "6") continue;
+
+              // In two-row format, bottom FSBC rows have empty Name; they are processed with their parent row r
+              if (isTwoRowFormat && !nameStr) continue;
+
+              const cid = normCode(cellCode.v);
+              if (!cid) continue;
+
+              const cellType = cType !== -1 ? wsJs[indexToColLetters(cType) + r] : null;
+              const oldName  = String(cellName?.v ?? "");
+              const origType = String(cellType?.v ?? "");
+              const oldEd    = String(cellEd?.v ?? "");
+
+              const m = state.mtrioMap.get(cid);
+              let finalName = oldName;
+              let finalEd   = oldEd ? normUnit(oldEd, toLower) : "";
+
+              if (m) {
+                if (!cellName?.f) {
+                  // Keep 'Тип, марка' as in original template and strip duplicate mark from 'Наименование'
+                  finalName = stripTypeFromName(m.name, origType);
+                  queueCell(xmlPath, r, cName, "str", finalName);
+                }
+                if (cEd !== -1 && !cellEd?.f) {
+                  finalEd = normUnit(m.unit, toLower);
+                  queueCell(xmlPath, r, cEd, "str", finalEd);
+                }
+              } else if (cEd !== -1 && !cellEd?.f && finalEd) {
+                queueCell(xmlPath, r, cEd, "str", finalEd);
+              }
+
+              const f = activeMap.get(cid);
+              let oldFgisCode = "";
+              let finalFc = "ОТСУТСТВУЕТ";
+              let finalFn = "ОТСУТСТВУЕТ";
+              let finalFe = "-";
+              let finalFk = "-";
+
+              if (isTwoRowFormat) {
+                // Two-row format: FSBC data lives in row r + 1
+                const rNext = r + 1;
+                if (rNext <= bounds.maxRow) {
+                  const nextCodeCell = wsJs[indexToColLetters(cCode) + rNext];
+                  const nextEdCell   = cEd !== -1 ? wsJs[indexToColLetters(cEd) + rNext] : null;
+                  const nextCoefCell = cTwoRowCoef !== -1 ? wsJs[indexToColLetters(cTwoRowCoef) + rNext] : null;
+                  oldFgisCode = String(nextCodeCell?.v ?? "");
+
+                  if (!nextCodeCell?.f) {
+                    if (f) {
+                      finalFc = f.fgisCode;
+                      finalFn = f.fgisName;
+                      finalFe = normUnit(f.fgisUnit, toLower);
+                      finalFk = f.coef;
+
+                      queueCell(xmlPath, rNext, cCode, "str", finalFc);
+                      if (cEd !== -1 && !nextEdCell?.f) {
+                        queueCell(xmlPath, rNext, cEd, "str", finalFe);
+                      }
+                      if (cTwoRowCoef !== -1 && !nextCoefCell?.f) {
+                        queueCell(
+                          xmlPath, rNext, cTwoRowCoef,
+                          typeof finalFk === "number" ? "num" : "str",
+                          finalFk
+                        );
+                      }
+                    } else {
+                      queueCell(xmlPath, rNext, cCode, "str", "ОТСУТСТВУЕТ");
+                      if (cEd !== -1 && !nextEdCell?.f) {
+                        queueCell(xmlPath, rNext, cEd, "str", "-");
+                      }
+                      if (cTwoRowCoef !== -1 && !nextCoefCell?.f) {
+                        queueCell(xmlPath, rNext, cTwoRowCoef, "str", "-");
+                      }
+                    }
+                  }
+                }
+              } else {
+                // Single-row format: FSBC columns are on the same row r
+                const cellFc = cFc !== -1 ? wsJs[indexToColLetters(cFc) + r] : null;
+                const cellFk = cFk !== -1 ? wsJs[indexToColLetters(cFk) + r] : null;
+                oldFgisCode = String(cellFc?.v ?? "");
+
+                if (cFc !== -1 && !cellFc?.f) {
+                  if (f) {
+                    finalFc = f.fgisCode;
+                    finalFn = f.fgisName;
+                    finalFe = normUnit(f.fgisUnit, toLower);
+                    finalFk = f.coef;
+
+                    if (cFn !== -1) queueCell(xmlPath, r, cFn, "str", finalFn);
+                    queueCell(xmlPath, r, cFc, "str", finalFc);
+                    if (cFe !== -1) queueCell(xmlPath, r, cFe, "str", finalFe);
+                    if (cFk !== -1 && !cellFk?.f) {
+                      queueCell(
+                        xmlPath, r, cFk,
+                        typeof finalFk === "number" ? "num" : "str",
+                        finalFk
+                      );
+                    }
+                    // Recalculate static 'Кол-во с Кпер.' if present and not formula (e.g. СО АИС)
+                    if (cFq !== -1) {
+                      const cellFq = wsJs[indexToColLetters(cFq) + r];
+                      const qtyVal = wsJs[indexToColLetters(cQty) + r]?.v;
+                      if (!cellFq?.f && typeof qtyVal === "number" && typeof finalFk === "number" && finalFk !== 0) {
+                        queueCell(xmlPath, r, cFq, "num", Math.round((qtyVal / finalFk) * 1e6) / 1e6);
+                      }
+                    }
+                  } else {
+                    if (cFn !== -1) queueCell(xmlPath, r, cFn, "str", "ОТСУТСТВУЕТ");
+                    queueCell(xmlPath, r, cFc, "str", "ОТСУТСТВУЕТ");
+                    if (cFe !== -1) queueCell(xmlPath, r, cFe, "str", "-");
+                    if (cFk !== -1 && !cellFk?.f) queueCell(xmlPath, r, cFk, "str", "-");
+                    if (cFq !== -1) {
+                      const cellFq = wsJs[indexToColLetters(cFq) + r];
+                      if (!cellFq?.f) queueCell(xmlPath, r, cFq, "str", "-");
+                    }
+                  }
+                }
+              }
+
+              const isChanged =
+                (!cellName?.f && oldName.trim() !== finalName.trim()) ||
+                (cEd !== -1 && !cellEd?.f && oldEd.trim() !== finalEd.trim()) ||
+                (oldFgisCode.trim() !== finalFc.trim());
+
+              logs.push({
+                location: sName,
+                row: r,
+                code: cid,
+                oldName,
+                name: finalName,
+                type: origType.trim(),
+                ed: finalEd,
+                oldFgisCode,
+                fgisCode: finalFc,
+                fgisName: finalFn,
+                fgisEd: finalFe,
+                coef: finalFk,
+                inMtrio: Boolean(m),
+                inFgis: Boolean(f),
+                isExpired: !f && expiredCodes.has(cid),
+                isChanged
+              });
+            }
+          }
+        }
+
+        // --- C. Write patched XML files back into ZIP ---
+        for (const [xmlPath, cellMap] of Object.entries(updatesByXml)) {
+          const origXml = await zip.file(xmlPath).async("string");
+          const patchedXml = patchWorksheetXml(origXml, cellMap);
+          zip.file(xmlPath, patchedXml);
+        }
+
+        // Remove calcChain.xml so Excel recalculates formula dependencies cleanly
+        if (zip.file("xl/calcChain.xml")) {
+          zip.remove("xl/calcChain.xml");
+          const ctXml = await zip.file("[Content_Types].xml").async("string");
+          zip.file(
+            "[Content_Types].xml",
+            ctXml.replace(/<Override[^>]*PartName="\/xl\/calcChain\.xml"[^>]*\/>/g, "")
+          );
+          const wbRelsXml = await zip.file("xl/_rels/workbook.xml.rels").async("string");
+          zip.file(
+            "xl/_rels/workbook.xml.rels",
+            wbRelsXml.replace(/<Relationship[^>]*Target="calcChain\.xml"[^>]*\/>/g, "")
+          );
+        }
+
+        state.outputBlob = await zip.generateAsync({
+          type: "blob",
+          compression: "DEFLATE",
+          compressionOptions: { level: 6 }
+        });
+        state.outputFileName = state.templateName.replace(/\.(xlsm|xlsx)$/i, "_обновленный.$1");
+        state.reportLogs = logs;
+
+        renderSummary(logs);
+        renderTable();
+
+        document.getElementById("resultsArea").classList.remove("hidden");
+        document.getElementById("btnDownload").classList.remove("hidden");
+        document.getElementById("btnExportReport").classList.remove("hidden");
+      } catch (err) {
+        alert("Ошибка при обработке: " + err.message);
+        console.error(err);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Выполнить обновление";
+      }
+    });
+
+    // Download patched workbook
+    document.getElementById("btnDownload").addEventListener("click", () => {
+      if (!state.outputBlob) return;
+      const url = URL.createObjectURL(state.outputBlob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = state.outputFileName;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    // Download Excel audit report
+    document.getElementById("btnExportReport").addEventListener("click", () => {
+      const rows = state.reportLogs.map(item => ({
+        "Лист / Таблица": item.location,
+        "Строка": item.row,
+        "Код МДМ": item.code,
+        "Было наименование": item.oldName,
+        "Стало наименование": item.name,
+        "Тип, марка": item.type,
+        "Ед. изм.": item.ed,
+        "Было код ФСБЦ": item.oldFgisCode,
+        "Стало код ФСБЦ": item.fgisCode,
+        "Наименование ФСБЦ": item.fgisName,
+        "Ед. ФСБЦ": item.fgisEd,
+        "Коэф. перевода": item.coef,
+        "Найден в МТРиО": item.inMtrio ? "Да" : "Нет",
+        "Статус ФСБЦ": item.inFgis ? "Действует" : (item.isExpired ? "Истёк срок" : "Отсутствует")
+      }));
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Протокол сверки");
+      XLSX.writeFile(wb, "Протокол_обновления_шаблона.xlsx");
+    });
+
+    // --- UI Rendering ---
+    function renderSummary(logs) {
+      const total = logs.length;
+      const inMtrio = logs.filter(x => x.inMtrio).length;
+      const noMtrio = total - inMtrio;
+      const inFgis = logs.filter(x => x.inFgis).length;
+      const expired = logs.filter(x => x.isExpired).length;
+      const changed = logs.filter(x => x.isChanged).length;
+
+      document.getElementById("summaryGrid").innerHTML = `
+        <div class="stat-card">
+          <div class="stat-label">Всего позиций проверено</div>
+          <div class="stat-val">${total}</div>
+        </div>
+        <div class="stat-card ok">
+          <div class="stat-label">Обновлено по МТРиО</div>
+          <div class="stat-val">${inMtrio} / ${total}</div>
+        </div>
+        <div class="stat-card ok">
+          <div class="stat-label">Действующий код ФСБЦ</div>
+          <div class="stat-val">${inFgis}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Изменено строк</div>
+          <div class="stat-val">${changed}</div>
+        </div>
+        <div class="stat-card warn">
+          <div class="stat-label">Истёк срок действия ФСБЦ</div>
+          <div class="stat-val">${expired}</div>
+        </div>
+        <div class="stat-card danger">
+          <div class="stat-label">Код не найден в МТРиО</div>
+          <div class="stat-val">${noMtrio}</div>
+        </div>
+      `;
+    }
+
+    function renderTable() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const filtered = state.reportLogs.filter(item => {
+        if (state.currentFilter === "changed" && !item.isChanged) return false;
+        if (state.currentFilter === "expired" && !item.isExpired) return false;
+        if (state.currentFilter === "no_mtrio" && item.inMtrio) return false;
+        if (state.currentFilter === "no_fgis" && item.inFgis) return false;
+        if (q) {
+          const hay = `${item.location} ${item.code} ${item.name} ${item.type} ${item.fgisCode} ${item.fgisName}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const tbody = document.getElementById("reportBody");
+      tbody.innerHTML = filtered.map(item => {
+        const warnRow = !item.inMtrio || item.isExpired;
+        let badges = "";
+        if (!item.inMtrio) badges += `<span class="badge-status st-missing">Нет в МТРиО</span> `;
+        if (item.isExpired) badges += `<span class="badge-status st-expired">Срок ФСБЦ истёк</span> `;
+        else if (!item.inFgis) badges += `<span class="badge-status st-missing">Нет ФСБЦ</span> `;
+        if (item.isChanged) badges += `<span class="badge-status st-changed">Обновлено</span>`;
+        if (!badges) badges = `<span class="badge-status st-ok">Без изменений</span>`;
+
+        const nameDiff = item.oldName.trim() !== item.name.trim()
+          ? `<span class="old-val">${escapeHtml(item.oldName)}</span>${escapeHtml(item.name)}`
+          : escapeHtml(item.name);
+
+        const fgisDiff = item.oldFgisCode.trim() !== item.fgisCode.trim()
+          ? `<span class="old-val">${escapeHtml(item.oldFgisCode)}</span>${escapeHtml(item.fgisCode)}`
+          : escapeHtml(item.fgisCode);
+
+        return `
+          <tr class="${warnRow ? "row-warn" : ""}">
+            <td>${escapeHtml(item.location)}</td>
+            <td>${item.row}</td>
+            <td><strong>${item.code}</strong></td>
+            <td>${nameDiff}</td>
+            <td>${escapeHtml(item.type)}</td>
+            <td>${escapeHtml(item.ed)}</td>
+            <td>${fgisDiff}</td>
+            <td>${escapeHtml(item.fgisName)}</td>
+            <td>${escapeHtml(item.fgisEd)}</td>
+            <td>${escapeHtml(item.coef)}</td>
+            <td>${badges}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    document.getElementById("filterTabs").addEventListener("click", (e) => {
+      if (!e.target.classList.contains("tab")) return;
+      document.querySelectorAll("#filterTabs .tab").forEach(t => t.classList.remove("active"));
+      e.target.classList.add("active");
+      state.currentFilter = e.target.dataset.filter;
+      renderTable();
+    });
+
+    document.getElementById("searchInput").addEventListener("input", renderTable);
+  </script>
+</body>
+</html>
